@@ -88,7 +88,7 @@ const ART = (() => {
       if (SPR[k]) return;
       const im = new Image();
       im.onload = () => { loaded++; if (ANIM_SHEET[k]) loadSheet(k); };
-      im.onerror = () => { SPR[k] = null; };
+      im.onerror = () => { SPR[k] = null; loaded++; };
       im.src = sprUrl(k);
       SPR[k] = im;
     });
