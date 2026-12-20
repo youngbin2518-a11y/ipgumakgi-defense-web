@@ -245,6 +245,68 @@ const Renderer = (() => {
     const evs = G.ev || [];
     for (const ev of evs) drawEvent(ev, now);
 
+    // ---- 배치 대기: 배치 가능 영역(보라색 플랫폼 'P' 타일) 강조 — 거부 시 잠깐 붉게
+    if (G.pendingBuild) {
+      const grid = ART.grid();
+      const pulse = 0.5 + 0.5 * Math.sin(now / 260);
+      const denyMs = G.placeDeny ? (Date.now() - G.placeDeny) : 9999;
+      const deny = denyMs < 420;
+      ctx.save();
+      for (let y = 0; y < ART.BH; y++) {
+        for (let x = 0; x < ART.BW; x++) {
+          if (grid[y][x] !== 'P') continue;
+          ctx.fillStyle = deny ? ('rgba(255,90,90,' + (0.22 + 0.14 * pulse) + ')')
+            : ('rgba(150,120,255,' + (0.10 + 0.09 * pulse) + ')');
+          ctx.fillRect(sX(x), sY(y), cam.z + 0.6, cam.z + 0.6);
+        }
+      }
+      // 배치 가능 구역 외곽선 (P ↔ 비-P 경계)
+      ctx.strokeStyle = deny ? 'rgba(255,120,120,0.95)' : ('rgba(196,176,255,' + (0.45 + 0.40 * pulse) + ')');
+      ctx.lineWidth = Math.max(1.2, cam.z * 0.05);
+      ctx.beginPath();
+      for (let y = 0; y < ART.BH; y++) {
+        for (let x = 0; x < ART.BW; x++) {
+          if (grid[y][x] !== 'P') continue;
+          const px = sX(x), py = sY(y), z = cam.z;
+          if (x === 0 || grid[y][x - 1] !== 'P') { ctx.moveTo(px, py); ctx.lineTo(px, py + z); }
+          if (x === ART.BW - 1 || grid[y][x + 1] !== 'P') { ctx.moveTo(px + z, py); ctx.lineTo(px + z, py + z); }
+          if (y === 0 || grid[y - 1][x] !== 'P') { ctx.moveTo(px, py); ctx.lineTo(px + z, py); }
+          if (y === ART.BH - 1 || grid[y + 1][x] !== 'P') { ctx.moveTo(px, py + z); ctx.lineTo(px + z, py + z); }
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // ---- 배치 대기 고스트/링 프리뷰 (PC: 마우스 커서를 따라가는 반투명 미리보기)
+    if (G.pendingBuild && G.hover && G.hover.tx != null) {
+      const A = ART.ALLY[G.pendingBuild] || { n: G.pendingBuild, spr: G.pendingBuild, sc: 1, bld: 0, rad: 0.32 };
+      const gx = G.hover.tx, gy = G.hover.ty;
+      let ok = true;
+      try { ok = (typeof window.placeCheckAt === 'function') ? window.placeCheckAt(G.pendingBuild, gx, gy).ok : true; } catch (e) { ok = true; }
+      const hx = sX(gx), hy = sY(gy);
+      const rr = (A.rad || 0.32) * cam.z;
+      const size = cam.z * 1.55 * (A.sc || 1) * (A.bld ? 0.78 : 1);
+      ctx.save();
+      ctx.globalAlpha = 0.58;
+      ART.drawSpr(ctx, A.spr, hx, hy, size, size, ART.flipFor(A.spr, true), now / 1000, !A.bld);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = ok ? 'rgba(130,255,185,0.95)' : 'rgba(255,100,100,0.95)';
+      ctx.fillStyle = ok ? 'rgba(110,255,170,0.16)' : 'rgba(255,90,90,0.20)';
+      ctx.lineWidth = Math.max(1.5, cam.z * 0.055);
+      ctx.setLineDash([Math.max(4, cam.z * 0.20), Math.max(3, cam.z * 0.14)]);
+      ctx.beginPath(); ctx.arc(hx, hy, rr, 0, 6.283); ctx.fill(); ctx.stroke();
+      ctx.setLineDash([]);
+      // 발밑 링 (선택 링과 같은 모양) + 배치 이름
+      ctx.beginPath(); ctx.ellipse(hx, hy + cam.z * 0.30, cam.z * 0.36, cam.z * 0.16, 0, 0, 6.283); ctx.stroke();
+      ctx.font = 'bold ' + Math.max(9, Math.round(cam.z * 0.30)) + 'px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = ok ? '#9dffc4' : '#ff9d9d';
+      ctx.fillText((ok ? '' : '✕ ') + (A.n || ''), hx, hy - size * 0.52);
+      ctx.textAlign = 'left';
+      ctx.restore();
+    }
+
     // ---- 스톰 시전 조준 미리보기
     if (G.stormMode && G.hover && G.hover.tx != null) {
       const hx = sX(G.hover.tx), hy = sY(G.hover.ty), rr = 2.0 * cam.z;
@@ -258,7 +320,7 @@ const Renderer = (() => {
       ctx.restore();
     }
     // ---- 호버 유닛 강조 링
-    if (G.hover && G.hover.tx != null && !G.stormMode) {
+    if (G.hover && G.hover.tx != null && !G.stormMode && !G.pendingBuild) {
       const hx = sX(G.hover.tx), hy = sY(G.hover.ty);
       if (G.hoverUnit) {
         ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1.5;

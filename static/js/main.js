@@ -1,6 +1,7 @@
 /* =========================================================================
    main.js — 🛡️ 골라서 개인입구막기 클라이언트 상태·입력·네트워크
    자유 RTS 컨트롤: 좌클릭/드래그 선택 · 우클릭/탭 이동·일점사 · H 홀드 · T 스톰
+   직접 배치: 상점 카드 클릭 → pendingBuild(배치 대기) → 보라색 플랫폼 클릭/탭으로 소환
    ========================================================================= */
 'use strict';
 
@@ -8,17 +9,18 @@ const G = {
   ph: 'lobby', me: null, p: null, base: 1, vi: 0, prep: 0, nx: null, ev: [], evs: 0,
   ann: [], lb: [], online: [], ch: [], chs: 0, sm: 20, wv: [], watch: null, spec: null,
   sel: [], hover: null, hoverUnit: 0, tab: 'shop', stormMode: false,
+  pendingBuild: null, placeDeny: 0,
   lastEvI: 0, joinedOnce: false, lastSnapAt: 0,
 };
 
 const SHOP_DESC = {
   marine: '기본 소총병 · 값싸게 줄서서 사격', zealot: '앞줄 근접 탱커 — 몸으로 입구를 막는다 (홀드 H)',
   firebat: '화염 광역 — 좁은 입구의 물량 학살', hydralisk: '중거리 원거리 딜러', vulture: '기동력 좋은 경차량 사격',
-  pylon: '공격 없음 · 단단한 길막 건물 (소환 지점 고정)', dragoon: '단단한 원거리 주력', goliath: '고연사 기계 보병',
+  pylon: '공격 없음 · 단단한 길막 건물 (지정 위치에 고정)', dragoon: '단단한 원거리 주력', goliath: '고연사 기계 보병',
   medic: '치료 지원 — 사거리 내 부상한 아군을 지속 회복',
   hightemplar: '사이오닉 스톰 — T+바닥 직접 시전 / 자동 스톰 (에너지 75)', lurker: '관통 가시 — 일직선 광역',
   reaver: '스카라브 포격 — 넓은 범위 폭발', tank: '최장 사거리 포격 (8칸)', ghost: '장거리 저격 — 단일 고피해',
-  bunker: '고정되어 막으면서 사격하는 방어 건물', archon: '광역 사이오닉 폭발', darktemplar: '초고화력 근접 암살자',
+  bunker: '지정 위치에 고정되어 막으면서 사격하는 방어 건물', archon: '광역 사이오닉 폭발', darktemplar: '초고화력 근접 암살자',
   ultralisk: '거대 근접 탱커 — 베기 광역', mutalisk: '3연속 튕기는 공격', guardian: '초장거리 폭격 비행체 (9칸)',
   kerrigan: '영웅 — 강력한 광역 사이오닉', rayner: '영웅 — 장거리 고연사', battlecruiser: '최종 테란 함선 — 맷집·화력 최상',
 };
@@ -42,15 +44,85 @@ let lastErrAt = 0;
 // ---------------------------------------------------------------------------
 function send(obj) { Net.send(obj); }
 
-/** 상점 카드 클릭 = 즉시 소환 (내 플랫폼 소환 지점) */
+/** 배치 대기 모드 해제 (Esc · 우클릭 · 같은 카드 재클릭 · 취소 버튼) */
+function cancelPendingBuild(silent) {
+  if (!G.pendingBuild) return;
+  G.pendingBuild = null;
+  try { HUD.setCancelPlace(false); } catch (e) { }
+  updateHint();
+  if (!silent) SFX.play('coin', { v: 0.2 });
+}
+
+/** 상점 카드 클릭/탭 = 배치 대기 모드 진입 (카드 강조 → 보라색 플랫폼 클릭/탭으로 직접 배치) */
 function buyUnit(k) {
   const A = ART.ALLY[k];
   if (!A) return;
   if (!G.p || G.ph !== 'play') return;
   if ((G.p.lv || 1) < ART.TIER_LEVEL[A.tier]) { HUD.toast('Level ' + ART.TIER_LEVEL[A.tier] + ' 부터 해금되는 유닛입니다', 'err'); SFX.play('err'); return; }
   if ((G.p.ci || 0) < A.cost) { HUD.toast('시민이 부족합니다 (필요 ' + A.cost + ' · 보유 ' + (G.p.ci || 0) + ')', 'err'); SFX.play('err'); return; }
-  send({ t: 'buy', k: k });
+  if (G.pendingBuild === k) { cancelPendingBuild(); return; }      // 같은 카드 재클릭 = 취소
+  if (G.stormMode) { G.stormMode = false; HUD.setStormBtn(false); }
+  G.pendingBuild = k;
+  try { HUD.setCancelPlace(true); } catch (e) { }
+  updateHint();
+  SFX.play('coin', { v: 0.35 });
+  HUD.toast('🎯 ' + A.n + ' 배치 대기 — 보라색 플랫폼을 클릭/탭하세요 (Esc·재클릭 취소)', 'good');
+}
+
+function placeRadius(k) {
+  const A = ART.ALLY[k] || { sc: 1 };
+  return A.rad || Math.min(0.5, 0.22 + 0.20 * (A.sc || 1));
+}
+
+/** 클라이언트 사전 검사 — 서버 sim.py 의 place_error(보라 플랫폼 'P' + circle_free + 다른 유닛 겹침)와 동일 규칙 */
+function placeCheckAt(k, tx, ty) {
+  const A = ART.ALLY[k];
+  if (!A) return { ok: false, msg: '알 수 없는 유닛입니다' };
+  const grid = ART.grid();
+  const gx = Math.floor(tx), gy = Math.floor(ty);
+  if (!grid || gx < 0 || gy < 0 || gx >= ART.BW || gy >= ART.BH || grid[gy][gx] !== 'P')
+    return { ok: false, msg: '보라색 플랫폼(배치 가능 구역) 위에만 배치할 수 있습니다' };
+  const r = placeRadius(k);
+  const tx0 = Math.floor(tx - r), tx1 = Math.floor(tx + r), ty0 = Math.floor(ty - r), ty1 = Math.floor(ty + r);
+  for (let y = ty0; y <= ty1; y++) {
+    for (let x = tx0; x <= tx1; x++) {
+      const c = (y >= 0 && y < ART.BH && x >= 0 && x < ART.BW) ? grid[y][x] : '#';
+      if (c !== 'G' && c !== 'P') return { ok: false, msg: '그 위치에는 배치할 수 없습니다 — 바위·우주·본부에 걸칩니다' };
+    }
+  }
+  for (const u of ((G.p && G.p.un) || [])) {
+    const rr = r + placeRadius(u[1]) + 0.04;
+    const dx = u[2] - tx, dy = u[3] - ty;
+    if (dx * dx + dy * dy < rr * rr) return { ok: false, msg: '다른 유닛과 겹치는 위치에는 배치할 수 없습니다' };
+  }
+  return { ok: true };
+}
+
+/** 보라색 플랫폼 위의 (tx, ty) 에 배치 시도 — 성공 시 buy(좌표) 전송 후 대기 모드 종료 */
+function tryPlaceAt(tx, ty) {
+  const k = G.pendingBuild;
+  if (!k) return false;
+  const A = ART.ALLY[k];
+  if (!A || !G.p || G.ph !== 'play') return true;
+  if (G.p.ov || G.p.wn) { cancelPendingBuild(true); return true; }
+  const chk = placeCheckAt(k, tx, ty);
+  if (!chk.ok) {
+    G.placeDeny = Date.now();
+    HUD.toast(chk.msg, 'err');
+    SFX.play('err');
+    return true;
+  }
+  if ((G.p.ci || 0) < A.cost) {
+    HUD.toast('시민이 부족합니다 (필요 ' + A.cost + ' · 보유 ' + (G.p.ci || 0) + ')', 'err');
+    SFX.play('err');
+    return true;
+  }
+  send({ t: 'buy', k: k, x: Math.round(tx * 100) / 100, y: Math.round(ty * 100) / 100 });
   SFX.play('build');
+  G.pendingBuild = null;
+  try { HUD.setCancelPlace(false); } catch (e) { }
+  updateHint();
+  return true;
 }
 
 function allyHitRadius(k) {
@@ -88,7 +160,13 @@ function selectAll() {
 function updateHint() {
   const hb = document.getElementById('hintBar');
   if (!hb) return;
-  if (G.stormMode) {
+  if (G.pendingBuild) {
+    const A = ART.ALLY[G.pendingBuild] || { n: G.pendingBuild };
+    const touch = View.phoneLike();
+    hb.textContent = '🎯 ' + A.n + ' 배치 대기 — 보라색 플랫폼을 ' + (touch ? '탭' : '클릭') + '해 배치 · ' +
+      (touch ? '카드 재탭·취소 버튼' : 'Esc·우클릭·카드 재클릭') + '로 취소';
+    hb.classList.add('show');
+  } else if (G.stormMode) {
     hb.textContent = '⚡ 스톰 시전 — 바닥을 클릭/탭하세요 (에너지 75) · Esc 취소';
     hb.classList.add('show');
   } else if (G.sel && G.sel.length) {
@@ -98,8 +176,8 @@ function updateHint() {
     hb.classList.add('show');
   } else if (G.ph === 'play' && G.p) {
     const touch = View.phoneLike();
-    hb.textContent = touch ? '상점 카드 = 즉시 소환 · 유닛 탭 선택 · 빈 바닥 탭 이동 · ⛨ 홀드로 입구 막기'
-      : '상점 카드 = 즉시 소환 · 유닛 클릭/드래그로 선택 · 우클릭 이동 · 홀드(H)로 몸으로 입구 막기';
+    hb.textContent = touch ? '상점 카드 선택 → 보라색 플랫폼 탭 배치 · 유닛 탭 선택 · 빈 바닥 탭 이동 · ⛨ 홀드로 입구 막기'
+      : '상점 카드 클릭 → 보라색 플랫폼 클릭으로 직접 배치 · 드래그 선택 · 우클릭 이동 · 홀드(H)로 몸으로 입구 막기';
     hb.classList.add('show');
   } else {
     hb.classList.remove('show');
@@ -160,6 +238,8 @@ function onSnap(snap) {
       if (G.sel.length !== before) updateHint();
     }
     if (G.ph === 'play') updateHint();
+    // 게임 종료 · 관전 전환 시 배치 대기 해제
+    if (G.pendingBuild && (G.watch || G.ph !== 'play' || (G.p && (G.p.ov || G.p.wn)))) cancelPendingBuild(true);
     // 스톰 모드: 시전 가능한 템플러가 없으면 해제
     if (G.stormMode) {
       const pool = (G.p.un || []).filter(u => u[1] === 'hightemplar' && (!G.sel.length || G.sel.indexOf(u[0]) >= 0));
@@ -285,6 +365,10 @@ function onPointerDown(e) {
   if (e.button === 2) return;      // 우클릭은 contextmenu 에서 처리
   const w = worldAt(e.clientX, e.clientY);
   const isMouse = e.pointerType === 'mouse';
+  if (G.pendingBuild) {
+    drag = { mode: 'place', sx: e.clientX, sy: e.clientY, lx: lp.x, ly: lp.y, tx: w.tx, ty: w.ty, isMouse, moved: false };
+    return;
+  }
   if (G.stormMode) {
     drag = { mode: 'storm-tap', sx: e.clientX, sy: e.clientY, tx: w.tx, ty: w.ty, isMouse, moved: false };
     return;
@@ -343,9 +427,9 @@ function onPointerMove(e) {
   }
   const lp = canvasLocal(e.clientX, e.clientY);
   const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
-  const thresh = drag.mode === 'pan' ? 9 : 7;
+  const thresh = (drag.mode === 'pan' || drag.mode === 'place') ? 9 : 7;
   if (!drag.moved && Math.hypot(dx, dy) > thresh) drag.moved = true;
-  if (drag.mode === 'pan' && drag.moved) {
+  if ((drag.mode === 'pan' || drag.mode === 'place') && drag.moved) {
     const st = Renderer.state();
     Renderer.panTiles(-(lp.x - drag.lx) / st.z, -(lp.y - drag.ly) / st.z);
     drag.lx = lp.x; drag.ly = lp.y;
@@ -355,7 +439,7 @@ function onPointerMove(e) {
   } else if (drag.mode === 'enemy-touch' && drag.moved) {
     // 적 위에서 끌면 팬으로 전환
     drag = { mode: 'pan', sx: drag.sx, sy: drag.sy, lx: lp.x, ly: lp.y, moved: true };
-  } else if (drag.mode === 'storm-tap' || drag.mode === 'enemy-touch') {
+  } else if (drag.mode === 'storm-tap' || drag.mode === 'enemy-touch' || drag.mode === 'place') {
     const w = worldAt(e.clientX, e.clientY);
     G.hover = { tx: w.tx, ty: w.ty, gx: Math.floor(w.tx), gy: Math.floor(w.ty) };
   }
@@ -392,6 +476,12 @@ function onPointerUp(e) {
   hideSelBox();
   const w = worldAt(e.clientX, e.clientY);
 
+  if (d.mode === 'place') {
+    const w = worldAt(e.clientX, e.clientY);
+    G.hover = { tx: w.tx, ty: w.ty, gx: Math.floor(w.tx), gy: Math.floor(w.ty) };
+    if (!d.moved) tryPlaceAt(w.tx, w.ty);     // 보라 플랫폼 클릭/탭 → 그 좌표에 직접 배치
+    return;
+  }
   if (d.mode === 'storm-tap') {
     G.hover = { tx: w.tx, ty: w.ty, gx: Math.floor(w.tx), gy: Math.floor(w.ty) };
     if (!d.moved) doStormAt(w.tx, w.ty);
@@ -451,6 +541,7 @@ function onPointerUp(e) {
 function onContextMenu(e) {
   if (e.target !== cv) return;
   e.preventDefault();
+  if (G.pendingBuild) { cancelPendingBuild(); return; }
   if (G.stormMode) { G.stormMode = false; HUD.setStormBtn(false); updateHint(); return; }
   const w = worldAt(e.clientX, e.clientY);
   const en = enemyNear(w.tx, w.ty, 0.62);
@@ -493,6 +584,7 @@ function holdToggle() {
 function toggleStormMode() {
   if (G.ph !== 'play' || !G.p) return;
   if (G.stormMode) { G.stormMode = false; HUD.setStormBtn(false); updateHint(); return; }
+  if (G.pendingBuild) cancelPendingBuild(true);
   const un = G.p.un || [];
   const pool = un.filter(u => u[1] === 'hightemplar' && (!G.sel.length || G.sel.indexOf(u[0]) >= 0));
   if (!pool.length) {
@@ -528,6 +620,7 @@ function onKey(e) {
   if (k === 'h' || k === 'H') { holdToggle(); return; }
   if (k === 't' || k === 'T') { toggleStormMode(); return; }
   if (k === 'Escape') {
+    if (G.pendingBuild) { cancelPendingBuild(); return; }
     if (G.stormMode) { G.stormMode = false; HUD.setStormBtn(false); }
     G.sel = []; updateHint(); return;
   }
@@ -596,6 +689,7 @@ function init() {
     shopDesc: SHOP_DESC, upOrder: UP_ORDER, upInfo: UP_INFO,
     onTab: (tab) => { G.tab = tab; HUD.setTab(tab); },
     onShop: (k) => { if (G.ph !== 'play' || !G.p) return; buyUnit(k); },
+    onCancelPlace: () => cancelPendingBuild(),
     onUp: (kind) => { if (G.ph !== 'play') return; send({ t: 'up', kind }); },
     onSpeed: (v) => send({ t: 'speed', v }),
     onAuto: () => { if (G.p) send({ t: 'auto', on: !G.p.au }); },
@@ -695,6 +789,6 @@ window.addEventListener('DOMContentLoaded', init);
 window.G = G;
 window.IPG = {
   join: doJoin, send, select: (ids) => { G.sel = ids.slice(); updateHint(); },
-  buy: buyUnit, hold: holdToggle, storm: toggleStormMode, all: selectAll, model: viewModel,
-  unitAtPoint, worldAt,
+  buy: buyUnit, cancelPlace: cancelPendingBuild, hold: holdToggle, storm: toggleStormMode, all: selectAll, model: viewModel,
+  unitAtPoint, worldAt, placeCheckAt, tryPlaceAt,
 };

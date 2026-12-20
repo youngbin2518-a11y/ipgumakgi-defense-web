@@ -104,6 +104,7 @@ const HUD = (() => {
     $('btnLand').addEventListener('click', () => H.onLand && H.onLand());
     $('btnStart').addEventListener('click', () => H.onStart && H.onStart());
     $('btnSell').addEventListener('click', () => H.onSell && H.onSell());
+    $('btnCancelPlace').addEventListener('click', () => H.onCancelPlace && H.onCancelPlace());
     $('btnFocus').addEventListener('click', () => H.onFocusClear && H.onFocusClear());
     $('specBack').addEventListener('click', () => H.onSpecBack && H.onSpecBack());
     $('chatClose').addEventListener('click', () => H.onChatToggle && H.onChatToggle(false));
@@ -306,7 +307,7 @@ const HUD = (() => {
       if (!el) continue;
       const lock = lv < ART.TIER_LEVEL[A.tier];
       const afford = ci >= A.cost;
-      const sel = G.shopKey === k;
+      const sel = G.pendingBuild === k;
       el.classList.toggle('lock', lock);
       el.classList.toggle('dead', !lock && !afford);
       el.classList.toggle('sel', sel);
@@ -355,7 +356,10 @@ const HUD = (() => {
       if (u[11]) st += ' · ⛨ 홀드';
       T('selStat', st);
       T('selKills', 'Kills: ' + u[8]);
-      $('btnSell').textContent = '판매 (👤 +' + Math.max(1, Math.floor((A.cost || 1) * 0.6)) + ')';
+      const prep = p.ph === 'prep';
+      const back = prep ? (A.cost || 1) : Math.max(1, Math.floor((A.cost || 1) * 0.6));
+      $('btnSell').textContent = '판매 (👤 +' + back + ')';
+      $('btnSell').title = prep ? '정비(prep) 시간 — 시민 100% 전액 환불' : '웨이브 진행 중 — 상점가 60% 환급';
       $('btnFocus').classList.toggle('hidden', !(G.p && G.p.foc));
     } else {
       const held = chosen.filter(u => u[11]).length;
@@ -482,11 +486,12 @@ const HUD = (() => {
   function setSoundBtn(muted) { T('btnSound', muted ? '🔇' : '🔊'); }
   function setBgmBtn(on) { const b = $('btnBgm'); b.classList.toggle('on', !!on); }
   function setStormBtn(on) { const b = $('btnStorm'); if (b) b.classList.toggle('on', !!on); }
+  function setCancelPlace(on) { const b = $('btnCancelPlace'); if (b) b.classList.toggle('hidden', !on); }
   function setBaseSel(b) { selBase = b; syncBasePick(); }
   function getBaseSel() { return selBase; }
 
   return {
     init, render, setTab, toast, banner, showLobby, setContinue, hideResult, showResult,
-    chatBadge, toggleChat, isChatOpen, setSoundBtn, setBgmBtn, setStormBtn, setBaseSel, getBaseSel,
+    chatBadge, toggleChat, isChatOpen, setSoundBtn, setBgmBtn, setStormBtn, setCancelPlace, setBaseSel, getBaseSel,
   };
 })();
