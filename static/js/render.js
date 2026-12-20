@@ -16,7 +16,7 @@ const Renderer = (() => {
   const TILE = 32;
   let lastMini = 0;
 
-  const DUR = { sh: 0.42, boom: 0.35, die: 0.55, adie: 0.6, place: 0.6, move: 0.45, boss: 1.5, wave: 1.2, clear: 1.4, psionic: 3.2, win: 3, lose: 3, sys: 1.2, restore: 1, sell: 0.8, heal: 0.32, hold: 0.7 };
+  const DUR = { sh: 0.42, boom: 0.35, sboom: 0.55, die: 0.55, adie: 0.6, place: 0.6, move: 0.45, boss: 1.5, wave: 1.2, clear: 1.4, psionic: 3.2, win: 3, lose: 3, sys: 1.2, restore: 1, sell: 0.8, heal: 0.32, hold: 0.7, siege: 0.8 };
 
   function init(canvasEl, miniEl) {
     cv = canvasEl;
@@ -188,6 +188,32 @@ const Renderer = (() => {
       const ux = sX(u[2]), uy = sY(u[3]);
       const size = cam.z * 1.55 * A.sc * (A.bld ? 0.78 : 1);
       const selected = !!selSet[u[0]];
+      const sieged = !!u[13] && u[1] === 'tank';
+      // 시즈 모드(공성 모드) — 고정 앵커 발판(4개 아웃리거 + 경고 링)
+      if (sieged) {
+        const fy = uy + cam.z * 0.42;
+        const pulse = 0.5 + 0.5 * Math.sin(now / 180 + u[0] * 1.7);
+        ctx.save();
+        ctx.fillStyle = 'rgba(255,150,60,0.18)';
+        ctx.beginPath(); ctx.ellipse(ux, fy, cam.z * 1.02, cam.z * 0.46, 0, 0, 6.283); ctx.fill();
+        ctx.strokeStyle = 'rgba(255,170,70,' + (0.8 + 0.2 * pulse) + ')';
+        ctx.lineWidth = Math.max(1.8, cam.z * 0.075);
+        ctx.beginPath(); ctx.ellipse(ux, fy, cam.z * 0.98, cam.z * 0.44, 0, 0, 6.283); ctx.stroke();
+        for (const [dx, dy] of [[-1, -0.5], [1, -0.5], [-1, 0.5], [1, 0.5]]) {
+          const ax = ux + dx * cam.z * 0.90, ay = fy + dy * cam.z * 0.38;
+          ctx.fillStyle = '#2a3148';
+          ctx.strokeStyle = '#ffb04d';
+          ctx.lineWidth = Math.max(1.2, cam.z * 0.05);
+          const bw = cam.z * 0.24, bh = cam.z * 0.15;
+          ctx.beginPath(); ctx.rect(ax - bw / 2, ay - bh / 2, bw, bh); ctx.fill(); ctx.stroke();
+        }
+        ctx.setLineDash([Math.max(3, cam.z * 0.18), Math.max(2, cam.z * 0.13)]);
+        ctx.strokeStyle = 'rgba(255,225,140,' + (0.65 + 0.30 * pulse) + ')';
+        ctx.lineWidth = Math.max(1.4, cam.z * 0.055);
+        ctx.beginPath(); ctx.ellipse(ux, fy, cam.z * 0.80, cam.z * 0.35, 0, 0, 6.283); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
       // 발밑 링
       ctx.beginPath();
       ctx.ellipse(ux, uy + cam.z * 0.30, cam.z * 0.36, cam.z * 0.16, 0, 0, 6.283);
@@ -211,6 +237,30 @@ const Renderer = (() => {
       ctx.beginPath(); ctx.ellipse(ux, uy + size * 0.30, size * 0.25, size * 0.10, 0, 0, 6.283); ctx.fill();
       const faceRight = (u[12] || 1) > 0;
       ART.drawSpr(ctx, A.spr, ux, uy, size, size, ART.flipFor(A.spr, faceRight), now / 1000, !A.bld);
+      // 시즈 모드 — 길게 연장된 주포 + 포구 불꽃
+      if (sieged) {
+        const dirX = faceRight ? 1 : -1;
+        const bx0 = ux - dirX * cam.z * 0.10, by0 = uy - cam.z * 0.16;
+        const bx1 = ux + dirX * cam.z * 0.95, by1 = uy - cam.z * 0.26;
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#1b2136'; ctx.lineWidth = Math.max(4, cam.z * 0.16);
+        ctx.beginPath(); ctx.moveTo(bx0, by0); ctx.lineTo(bx1, by1); ctx.stroke();
+        ctx.strokeStyle = '#9fb2d6'; ctx.lineWidth = Math.max(2, cam.z * 0.075);
+        ctx.beginPath(); ctx.moveTo(bx0, by0); ctx.lineTo(bx1, by1); ctx.stroke();
+        const fl = 0.5 + 0.5 * Math.sin(now / 90 + u[0]);
+        ctx.fillStyle = 'rgba(255,190,80,' + (0.55 + 0.35 * fl) + ')';
+        ctx.beginPath(); ctx.arc(bx1, by1, Math.max(2.2, cam.z * 0.095), 0, 6.283); ctx.fill();
+        ctx.restore();
+        // 스프라이트 위에 앵커 링 외곽선을 살짝 덧그려 고정 상태를 뚜렷하게
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,185,90,0.55)';
+        ctx.lineWidth = Math.max(1.4, cam.z * 0.055);
+        ctx.setLineDash([Math.max(3, cam.z * 0.18), Math.max(2, cam.z * 0.13)]);
+        ctx.beginPath(); ctx.ellipse(ux, uy + cam.z * 0.42, cam.z * 0.86, cam.z * 0.38, 0, 0, 6.283); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
       // 체력/보호막 바
       const hpR = Math.max(0, u[4] / u[5]);
       const shR = u[7] > 0 ? Math.max(0, u[6] / u[7]) : 0;
@@ -233,6 +283,19 @@ const Renderer = (() => {
           ctx.strokeStyle = 'rgba(140,230,255,0.7)'; ctx.lineWidth = 1;
           ctx.strokeRect(bx - 2, by - 2, bw + 4, bh + 3);
         }
+      }
+      // 시즈 모드 배지 — 유닛 위 주황 라벨
+      if (sieged) {
+        ctx.save();
+        ctx.font = 'bold ' + Math.max(8, Math.round(cam.z * 0.26)) + 'px sans-serif';
+        ctx.textAlign = 'center';
+        const ly = uy - size * 0.52 - (hpR < 0.999 || shR > 0 || selected ? bh + 3 : 0);
+        ctx.fillStyle = 'rgba(30,14,0,0.75)';
+        ctx.fillText('시즈', ux + 1, ly + 1);
+        ctx.fillStyle = '#ffcf7a';
+        ctx.fillText('시즈', ux, ly);
+        ctx.textAlign = 'left';
+        ctx.restore();
       }
     }
 
@@ -450,6 +513,18 @@ const Renderer = (() => {
         ctx.strokeStyle = enemyShot ? 'rgba(255,150,90,' + (0.85 * (1 - age)) + ')' : 'rgba(140,240,255,' + (0.9 * (1 - age)) + ')';
         ctx.lineWidth = Math.max(1.5, cam.z * 0.09 * (1 - age * 0.6));
         ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      } else if (w === 'siege') {
+        // 시즈 모드 고위력 포탄 — 주황 글로우 + 잔상 + 밝은 심
+        const t = Math.min(1, age * 1.5);
+        const px = x0 + (x1 - x0) * t, py = y0 + (y1 - y0) * t - Math.sin(t * Math.PI) * cam.z * 0.7;
+        const tx = x0 + (x1 - x0) * Math.max(0, t - 0.30), ty = y0 + (y1 - y0) * Math.max(0, t - 0.30);
+        ctx.strokeStyle = 'rgba(255,150,60,' + (0.55 * (1 - age)) + ')';
+        ctx.lineWidth = Math.max(2.5, cam.z * 0.15 * (1 - age * 0.4));
+        ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(px, py); ctx.stroke();
+        ctx.fillStyle = 'rgba(255,140,50,' + (0.75 * (1 - age * 0.3)) + ')';
+        ctx.beginPath(); ctx.arc(px, py, Math.max(4.5, cam.z * 0.20), 0, 6.283); ctx.fill();
+        ctx.fillStyle = 'rgba(255,240,195,' + (0.95 * (1 - age * 0.3)) + ')';
+        ctx.beginPath(); ctx.arc(px, py, Math.max(2.2, cam.z * 0.11), 0, 6.283); ctx.fill();
       } else if (w === 'shell') {
         const t = Math.min(1, age * 1.35);
         const px = x0 + (x1 - x0) * t, py = y0 + (y1 - y0) * t - Math.sin(t * Math.PI) * cam.z * 0.9;
@@ -498,6 +573,11 @@ const Renderer = (() => {
       ctx.strokeStyle = 'rgba(255,212,82,' + (0.85 * (1 - age)) + ')';
       ctx.lineWidth = Math.max(1.5, cam.z * 0.05);
       ctx.beginPath(); ctx.arc(x, y, cam.z * (0.5 + 0.7 * age), 0, 6.283); ctx.stroke();
+    } else if (k === 'siege') {
+      const x = sX(ev.x), y = sY(ev.y);
+      ctx.strokeStyle = (ev.on ? 'rgba(255,170,70,' : 'rgba(150,220,255,') + (0.9 * (1 - age)) + ')';
+      ctx.lineWidth = Math.max(1.6, cam.z * 0.06);
+      ctx.beginPath(); ctx.arc(x, y, cam.z * (0.45 + 0.8 * age), 0, 6.283); ctx.stroke();
     } else if (k === 'boom') {
       const x = sX(ev.x), y = sY(ev.y), r = (ev.r || 1) * cam.z * (0.4 + 0.8 * age);
       ctx.strokeStyle = 'rgba(255,200,110,' + (0.85 * (1 - age)) + ')';
@@ -505,6 +585,30 @@ const Renderer = (() => {
       ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.stroke();
       ctx.fillStyle = 'rgba(255,160,60,' + (0.30 * (1 - age)) + ')';
       ctx.beginPath(); ctx.arc(x, y, r * 0.8, 0, 6.283); ctx.fill();
+    } else if (k === 'sboom') {
+      // 시즈 모드 대폭발 — 이중 충격파 + 화염구 + 파편 불똥
+      const x = sX(ev.x), y = sY(ev.y);
+      const r = (ev.r || 2.2) * cam.z;
+      const e = 1 - age;
+      ctx.strokeStyle = 'rgba(255,220,150,' + (0.9 * e) + ')';
+      ctx.lineWidth = Math.max(2, cam.z * 0.12);
+      ctx.beginPath(); ctx.arc(x, y, r * (0.35 + 0.75 * age), 0, 6.283); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,130,50,' + (0.7 * e) + ')';
+      ctx.lineWidth = Math.max(1.5, cam.z * 0.07);
+      ctx.beginPath(); ctx.arc(x, y, r * (0.2 + 0.6 * age), 0, 6.283); ctx.stroke();
+      const gr = ctx.createRadialGradient(x, y, 1, x, y, r * (0.55 + 0.25 * age));
+      gr.addColorStop(0, 'rgba(255,250,220,' + (0.9 * e) + ')');
+      gr.addColorStop(0.35, 'rgba(255,180,70,' + (0.75 * e) + ')');
+      gr.addColorStop(0.7, 'rgba(255,90,30,' + (0.42 * e) + ')');
+      gr.addColorStop(1, 'rgba(120,30,10,0)');
+      ctx.fillStyle = gr;
+      ctx.beginPath(); ctx.arc(x, y, r * (0.55 + 0.25 * age), 0, 6.283); ctx.fill();
+      for (let i = 0; i < 8; i++) {
+        const aa = i * 0.785 + age * 1.2;
+        const rr = r * (0.35 + 0.7 * age) * (0.75 + 0.25 * Math.sin(i * 2.3));
+        ctx.fillStyle = 'rgba(255,210,120,' + (0.8 * e) + ')';
+        ctx.beginPath(); ctx.arc(x + Math.cos(aa) * rr, y + Math.sin(aa) * rr * 0.8, Math.max(1.5, cam.z * 0.06), 0, 6.283); ctx.fill();
+      }
     } else if (k === 'die') {
       const x = sX(ev.x), y = sY(ev.y);
       const r = cam.z * (0.18 + 0.4 * age);

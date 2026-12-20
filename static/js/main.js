@@ -19,7 +19,7 @@ const SHOP_DESC = {
   pylon: '공격 없음 · 단단한 길막 건물 (지정 위치에 고정)', dragoon: '단단한 원거리 주력', goliath: '고연사 기계 보병',
   medic: '치료 지원 — 사거리 내 부상한 아군을 지속 회복',
   hightemplar: '사이오닉 스톰 — T+바닥 직접 시전 / 자동 스톰 (에너지 75)', lurker: '관통 가시 — 일직선 광역',
-  reaver: '스카라브 포격 — 넓은 범위 폭발', tank: '최장 사거리 포격 (8칸)', ghost: '장거리 저격 — 단일 고피해',
+  reaver: '스카라브 포격 — 넓은 범위 폭발', tank: '일반: 기동 단일 포격(5.8) · 시즈모드(G): 이동 불가 · 사거리 10.5 · 고위력 광역(2.2)', ghost: '장거리 저격 — 단일 고피해',
   bunker: '지정 위치에 고정되어 막으면서 사격하는 방어 건물', archon: '광역 사이오닉 폭발', darktemplar: '초고화력 근접 암살자',
   ultralisk: '거대 근접 탱커 — 베기 광역', mutalisk: '3연속 튕기는 공격', guardian: '초장거리 폭격 비행체 (9칸)',
   kerrigan: '영웅 — 강력한 광역 사이오닉', rayner: '영웅 — 장거리 고연사', battlecruiser: '최종 테란 함선 — 맷집·화력 최상',
@@ -171,8 +171,10 @@ function updateHint() {
     hb.classList.add('show');
   } else if (G.sel && G.sel.length) {
     const touch = View.phoneLike();
+    const hasTank = (G.p.un || []).some(u => u[1] === 'tank' && (G.sel.indexOf(u[0]) >= 0));
     hb.textContent = (G.sel.length === 1 ? '유닛 선택됨' : (G.sel.length + '기 선택됨')) +
-      (touch ? ' — 빈 바닥 탭 이동 · 적 탭 일점사 · ⚡스톰 · ⛨홀드' : ' — 우클릭/빈 바닥 클릭 = 이동 · 적 = 일점사 · H 홀드 · T 스톰 · Delete 판매');
+      (touch ? ' — 빈 바닥 탭 이동 · 적 탭 일점사 · ⚡스톰 · ⛨홀드' + (hasTank ? ' · 💣시즈' : '')
+        : ' — 우클릭/빈 바닥 클릭 = 이동 · 적 = 일점사 · H 홀드' + (hasTank ? ' · G 시즈모드' : '') + ' · T 스톰 · Delete 판매');
     hb.classList.add('show');
   } else if (G.ph === 'play' && G.p) {
     const touch = View.phoneLike();
@@ -292,6 +294,7 @@ function processEvents() {
       case 'sell': SFX.play('sell'); break;
       case 'place': SFX.play('build'); break;
       case 'hold': SFX.play('coin', { v: 0.6 }); break;
+      case 'siege': SFX.play(ev.on ? 'tank' : 'build', { v: 0.45 }); break;
       case 'heal': SFX.play('coin', { v: 0.14 }); break;
       case 'die': SFX.play('die'); break;
       case 'boom': SFX.play('tank', { v: 0.6 }); break;
@@ -604,6 +607,23 @@ function toggleStormMode() {
   SFX.play('scan', { v: 0.5 });
 }
 
+/** 시즈 탱크 시즈 모드(공성 모드) 전환 — 선택한 탱크(없으면 전체 탱크) 토글 */
+function toggleSiegeMode() {
+  if (G.ph !== 'play' || !G.p) return;
+  const un = G.p.un || [];
+  if (!un.length) return;
+  const selT = (G.sel.length ? un.filter(u => G.sel.indexOf(u[0]) >= 0) : un).filter(u => u[1] === 'tank');
+  if (!selT.length) {
+    const anyTank = un.some(u => u[1] === 'tank');
+    HUD.toast(anyTank ? '선택한 유닛 중 시즈 탱크가 없습니다' : '시즈 탱크를 소환한 뒤 선택하세요 (Level 3 해금)', 'err');
+    SFX.play('err');
+    return;
+  }
+  const on = !selT.every(u => u[13]);
+  send({ t: 'siege', ids: selT.map(u => u[0]), on: on });
+  HUD.toast(on ? '💣 시즈 모드 ON — 이동 불가 · 사거리 10.5 · 고위력 광역 포격' : '시즈 모드 해제 — 다시 기동합니다', 'good');
+}
+
 function onKey(e) {
   const tag = (e.target && e.target.tagName) || '';
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -618,6 +638,7 @@ function onKey(e) {
   if (k === 'q' || k === 'Q') { HUD.setTab('shop'); return; }
   if (k === 'f' || k === 'F') { selectAll(); return; }
   if (k === 'h' || k === 'H') { holdToggle(); return; }
+  if (k === 'g' || k === 'G') { toggleSiegeMode(); return; }
   if (k === 't' || k === 'T') { toggleStormMode(); return; }
   if (k === 'Escape') {
     if (G.pendingBuild) { cancelPendingBuild(); return; }
@@ -697,6 +718,7 @@ function init() {
     onStart: () => send({ t: 'start' }),
     onHold: () => holdToggle(),
     onStorm: () => toggleStormMode(),
+    onSiege: () => toggleSiegeMode(),
     onAll: () => selectAll(),
     onSell: () => {
       if (!G.sel.length) return;
@@ -789,6 +811,6 @@ window.addEventListener('DOMContentLoaded', init);
 window.G = G;
 window.IPG = {
   join: doJoin, send, select: (ids) => { G.sel = ids.slice(); updateHint(); },
-  buy: buyUnit, cancelPlace: cancelPendingBuild, hold: holdToggle, storm: toggleStormMode, all: selectAll, model: viewModel,
+  buy: buyUnit, cancelPlace: cancelPendingBuild, hold: holdToggle, storm: toggleStormMode, siege: toggleSiegeMode, all: selectAll, model: viewModel,
   unitAtPoint, worldAt, placeCheckAt, tryPlaceAt,
 };

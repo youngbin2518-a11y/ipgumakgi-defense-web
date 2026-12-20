@@ -35,7 +35,11 @@ const Save = (() => {
   function snapshot(G) {
     const me = G && G.p;
     if (!me || !me.st) return null;
-    const un = (me.un || []).map(u => [u[1], Math.round(u[2] * 100) / 100, Math.round(u[3] * 100) / 100]);
+    const un = (me.un || []).map(u => {
+      const row = [u[1], Math.round(u[2] * 100) / 100, Math.round(u[3] * 100) / 100];
+      if (u[1] === 'tank' && u[13]) row.push(1);      // 시즈 모드(공성 모드) 상태 저장
+      return row;
+    });
     return {
       v: 2, lv: me.lv, ci: me.cix != null ? me.cix : me.ci, k: me.k, hp: me.hp,
       up: Object.assign({}, me.up || {}), un, dead: [], base: G.base || me.b || 1,

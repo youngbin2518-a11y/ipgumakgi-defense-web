@@ -95,6 +95,7 @@ const HUD = (() => {
     $('btnAutoStorm').addEventListener('click', () => H.onAutoStorm && H.onAutoStorm());
     $('btnHold').addEventListener('click', () => H.onHold && H.onHold());
     $('btnStorm').addEventListener('click', () => H.onStorm && H.onStorm());
+    $('btnSiege').addEventListener('click', () => H.onSiege && H.onSiege());
     $('btnAll').addEventListener('click', () => H.onAll && H.onAll());
     $('btnRank').addEventListener('click', () => H.onRank && H.onRank());
     $('btnHelp').addEventListener('click', () => H.onHelp && H.onHelp());
@@ -223,6 +224,10 @@ const HUD = (() => {
     const un = p.un || [];
     const selU = (G.sel || []).length ? un.filter(u => G.sel.indexOf(u[0]) >= 0) : un;
     $('btnHold').classList.toggle('on', selU.length > 0 && selU.every(u => u[11]));
+    // 시즈모드 버튼 — 선택한(없으면 전체) 시즈 탱크가 모두 시즈 모드일 때 ON
+    const selTanks = selU.filter(u => u[1] === 'tank');
+    $('btnSiege').classList.toggle('on', selTanks.length > 0 && selTanks.every(u => u[13]));
+    $('btnSiege').classList.toggle('dim', selTanks.length === 0);
     // 타이머 (라운드 제한 시간 카운트다운 — 원작 스샷의 01:27)
     const lim = p.lim != null ? p.lim : 60;
     const remain = p.ph === 'wave' ? Math.max(0, Math.ceil(lim - (p.tr || 0))) : Math.round(lim);
@@ -353,6 +358,7 @@ const HUD = (() => {
       T('selName', A.n);
       let st = '체력 ' + u[4] + '/' + u[5] + (u[7] ? ' · 보호막 ' + u[6] + '/' + u[7] : '');
       if (u[10] > 0) st += ' · 에너지 ' + u[9] + '/' + u[10];
+      if (u[1] === 'tank') st += (u[13] ? ' · 💣 시즈 모드 (이동 불가 · 사거리 10.5 · 광역 2.2)' : ' · 일반 모드 (사거리 5.8 · G 시즈모드)');
       if (u[11]) st += ' · ⛨ 홀드';
       T('selStat', st);
       T('selKills', 'Kills: ' + u[8]);
