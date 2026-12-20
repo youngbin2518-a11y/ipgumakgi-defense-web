@@ -78,7 +78,10 @@ const ART = (() => {
     ultralisk:   { src: 'ultralisk_anim.png',   n: 15, fps: 7 },
     torrasque:   { src: 'torrasque_anim.png',   n: 15, fps: 7 },
   };
-  const sprUrl = (k) => (typeof SPRITE_DATA !== 'undefined' && SPRITE_DATA[k]) ? SPRITE_DATA[k] : ('/static/sprites/' + k + '.png');
+  const sprUrl = (k) => {
+    if (typeof SPRITE_DATA !== 'undefined') return SPRITE_DATA[k] || null;   // 번들에 없는 키는 요청하지 않음(404 방지)
+    return '/static/sprites/' + k + '.png';
+  };
   const SPR = {};
   const ANIM = {};      // key -> [canvas x n]
   const SHEET = {};     // key -> bool
@@ -86,10 +89,12 @@ const ART = (() => {
   function preload() {
     SPR_KEYS.forEach((k) => {
       if (SPR[k]) return;
+      const u = sprUrl(k);
+      if (!u) { SPR[k] = null; loaded++; return; }
       const im = new Image();
       im.onload = () => { loaded++; if (ANIM_SHEET[k]) loadSheet(k); };
       im.onerror = () => { SPR[k] = null; loaded++; };
-      im.src = sprUrl(k);
+      im.src = u;
       SPR[k] = im;
     });
   }
@@ -111,7 +116,9 @@ const ART = (() => {
       ANIM[key] = frs; SHEET[key] = true;
     };
     im.onerror = () => { SHEET[key] = false; };
-    im.src = sprUrl(S.src.replace('.png', ''));
+    const u = sprUrl(S.src.replace('.png', ''));
+    if (!u) { SHEET[key] = false; return; }
+    im.src = u;
   }
   function ok(key) { const im = SPR[key]; return !!(im && im.complete && im.naturalWidth > 0); }
   function ready() { return loaded >= SPR_KEYS.length; }
