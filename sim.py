@@ -163,11 +163,11 @@ BASE_HP = 1000
 # ---------------------------------------------------------------------------
 ALLY_DEFS = {
     # ---- Tier 1
-    'marine':    dict(name='마린', cost=1, tier=1, hp=45, sh=0, dmg=7, cd=0.55, rng=5.0, kind='single', vis='bullet', spr='marine', sc=0.95, spd=1.9, rad=0.30,
-                      desc='기본 소총병. 값싸게 줄서서 사격'),
-    'zealot':    dict(name='질럿', cost=1, tier=1, hp=95, sh=60, dmg=14, cd=0.85, rng=1.25, kind='single', vis='melee', spr='zealot', sc=1.05, spd=2.3, rad=0.34,
+    'marine':    dict(name='마린', cost=1, tier=1, hp=40, sh=0, dmg=7, cd=0.6, rng=4.5, kind='single', vis='bullet', spr='marine', sc=0.95, spd=1.9, rad=0.30,
+                      desc='값싼 원거리 딜러 — 앞줄 질럿 뒤에서 사격 (단독 탱킹은 버거움)'),
+    'zealot':    dict(name='질럿', cost=1, tier=1, hp=125, sh=85, dmg=14, cd=0.85, rng=1.25, kind='single', vis='melee', spr='zealot', sc=1.05, spd=2.3, rad=0.34,
                       desc='앞줄 근접 탱커 — 몸으로 입구를 막는다 (홀드 H)'),
-    'firebat':   dict(name='파이어뱃', cost=2, tier=1, hp=55, sh=0, dmg=12, cd=0.5, rng=2.3, kind='flame', splash=2.3, vis='flame', spr='firebat', sc=1.0, spd=2.1, rad=0.32,
+    'firebat':   dict(name='파이어뱃', cost=2, tier=1, hp=60, sh=0, dmg=11, cd=0.5, rng=2.4, kind='flame', splash=2.4, vis='flame', spr='firebat', sc=1.0, spd=2.1, rad=0.32,
                       desc='화염 방사 광역 — 좁은 입구의 물량 학살'),
     'hydralisk': dict(name='히드라', cost=2, tier=1, hp=70, sh=0, dmg=11, cd=0.6, rng=5.5, kind='single', vis='spine', spr='hydralisk', sc=1.05, spd=2.0, rad=0.34,
                       desc='중거리 원거리 딜러'),
@@ -219,8 +219,8 @@ ALLY_DEFS = {
 # 적 유닛
 # ---------------------------------------------------------------------------
 ENEMY_DEFS = {
-    'broodling':  dict(name='공생충', hp=22, sh=0, atk=4, cd=0.6, rng=1.15, spd=3.3, gold=0.05, spr='zergling', sc=0.72, rad=0.22, anim=True, vis='melee'),
-    'zergling':   dict(name='저글링', hp=34, sh=0, atk=6, cd=0.65, rng=1.15, spd=2.9, gold=0.05, spr='zergling', sc=0.86, rad=0.26, anim=True, vis='melee'),
+    'broodling':  dict(name='공생충', hp=30, sh=0, atk=6, cd=0.55, rng=1.15, spd=3.5, gold=0.05, spr='zergling', sc=0.72, rad=0.22, anim=True, vis='melee'),
+    'zergling':   dict(name='저글링', hp=36, sh=0, atk=6, cd=0.65, rng=1.15, spd=3.2, gold=0.05, spr='zergling', sc=0.86, rad=0.26, anim=True, vis='melee'),
     'hydralisk':  dict(name='히드라', hp=65, sh=0, atk=9, cd=0.9, rng=3.0, spd=1.8, gold=0.10, spr='hydralisk', sc=0.95, rad=0.28, anim=False, vis='spine'),
     'marine':     dict(name='해병', hp=45, sh=0, atk=7, cd=0.6, rng=3.0, spd=2.1, gold=0.07, spr='marine', sc=0.9, rad=0.26, anim=False, vis='bullet'),
     'firebat':    dict(name='화염방사병', hp=70, sh=0, atk=9, cd=0.7, rng=2.0, spd=2.0, gold=0.10, spr='firebat', sc=0.95, rad=0.28, anim=False, vis='flame'),
@@ -244,39 +244,53 @@ ENEMY_DEFS = {
     'rayner':     dict(name='짐 레이너', hp=2400, sh=0, atk=55, cd=0.75, rng=3.8, spd=1.7, gold=5.0, spr='rayner', sc=1.3, rad=0.44, anim=False, vis='bullet', boss=True),
 }
 
-# 라운드 구성 — (적 key, 마릿수, 스폰 간격(초), 시작 지연(초)) · limit = 라운드 제한 시간(초)
-# 매운맛 밸런스: 초반부터 압박을 높이고 중·후반 물량을 늘렸다 (방치하면 R3에 무너진다).
+# 라운드 구성 — 그룹 (적 key, 마릿수, 버스트 간격(초), 시작 지연(초), [한 버스트 마릿수])
+#   · 5번째 값 burst = 한 번에 몰려서 스폰되는 마릿수(기본 1) — 1~2기씩 찔끔 내려오지 않고 떼거지로 쏟아진다.
+#   · limit = 라운드 제한 시간(초)
+# 불지옥 밸런스: R1·R2부터 무더기로 몰려와 마린 4기 같은 얇은 화력은 순식간에 휩쓸린다.
 WAVES = [
-    dict(name='저글링 물량',      limit=40, g=[('zergling', 20, 0.50, 0)]),
-    dict(name='공생충 습격',      limit=40, g=[('broodling', 28, 0.38, 0)]),
+    dict(name='저글링 물량',      limit=40, g=[('zergling', 36, 1.5, 0, 12)]),
+    dict(name='공생충 습격',      limit=40, g=[('broodling', 44, 1.3, 0, 11)]),
     dict(name='저글링·히드라',    limit=45, g=[('zergling', 22, 0.46, 0), ('hydralisk', 10, 0.85, 5)]),
     dict(name='질럿 돌격대',      limit=45, g=[('zealot', 14, 0.90, 0)]),
     dict(name='해병·화염방사',    limit=50, g=[('marine', 16, 0.55, 0), ('firebat', 12, 0.80, 4)]),
     dict(name='벌쳐 기습',        limit=50, g=[('vulture', 16, 0.65, 0), ('marine', 14, 0.55, 5)]),
     dict(name='히드라 사격대',    limit=55, g=[('hydralisk', 28, 0.50, 0)]),
-    dict(name='드라군·질럿',      limit=55, g=[('dragoon', 18, 0.80, 0), ('zealot', 18, 0.75, 5)]),
-    dict(name='골리앗·탱크',      limit=60, g=[('goliath', 18, 0.80, 0), ('tank', 10, 1.80, 6)]),
-    dict(name='BOSS 토라스크',    limit=70, g=[('torrasque', 2, 4.0, 0), ('zergling', 32, 0.42, 3)], boss=True),
-    dict(name='저글링·러커',      limit=60, g=[('zergling', 52, 0.32, 0), ('lurker', 10, 1.35, 8)]),
-    dict(name='고스트 저격대',    limit=65, g=[('ghost', 18, 0.90, 0), ('marine', 28, 0.48, 3)]),
-    dict(name='뮤탈·가디언',      limit=65, g=[('mutalisk', 22, 0.65, 0), ('guardian', 10, 1.70, 7)]),
-    dict(name='다크 템플러',      limit=70, g=[('darktemplar', 18, 0.90, 0), ('zealot', 18, 0.75, 5)]),
+    dict(name='드라군·질럿',      limit=55, g=[('dragoon', 16, 0.80, 0), ('zealot', 20, 0.75, 5)]),
+    dict(name='골리앗·탱크',      limit=60, g=[('goliath', 20, 0.80, 0), ('tank', 11, 1.80, 6)]),
+    dict(name='BOSS 토라스크',    limit=70, g=[('torrasque', 2, 4.0, 0), ('zergling', 36, 1.6, 3, 9)], boss=True),
+    dict(name='저글링·러커',      limit=60, g=[('zergling', 56, 1.3, 0, 7), ('lurker', 11, 1.35, 8)]),
+    dict(name='고스트 저격대',    limit=65, g=[('ghost', 20, 0.90, 0), ('marine', 30, 0.48, 3)]),
+    dict(name='뮤탈·가디언',      limit=65, g=[('mutalisk', 24, 0.65, 0), ('guardian', 11, 1.70, 7)]),
+    dict(name='다크 템플러',      limit=70, g=[('darktemplar', 20, 0.90, 0), ('zealot', 20, 0.75, 5)]),
     dict(name='아콘·드라군',      limit=75, g=[('archon', 12, 1.35, 0), ('dragoon', 18, 0.75, 5)]),
-    dict(name='리버·스커지',      limit=75, g=[('reaver', 11, 1.70, 0), ('scourge', 34, 0.38, 4)]),
-    dict(name='울트라·저글링',    limit=80, g=[('ultralisk', 12, 1.50, 0), ('zergling', 44, 0.36, 4)]),
-    dict(name='배틀크루저 함대',  limit=85, g=[('battlecruiser', 10, 1.80, 0), ('goliath', 16, 0.80, 5)]),
-    dict(name='BOSS 사라 케리건', limit=95, g=[('kerrigan', 1, 5.0, 0), ('hydralisk', 26, 0.52, 3), ('ultralisk', 6, 2.1, 12)], boss=True),
-    dict(name='FINAL 짐 레이너',  limit=100, g=[('rayner', 1, 6.0, 0), ('marine', 26, 0.46, 4), ('firebat', 16, 0.70, 8), ('battlecruiser', 5, 2.6, 14)], boss=True),
+    dict(name='리버·스커지',      limit=75, g=[('reaver', 12, 1.70, 0), ('scourge', 38, 0.38, 4)]),
+    dict(name='울트라·저글링',    limit=80, g=[('ultralisk', 13, 1.50, 0), ('zergling', 48, 1.3, 4, 8)]),
+    dict(name='배틀크루저 함대',  limit=85, g=[('battlecruiser', 11, 1.80, 0), ('goliath', 18, 0.80, 5)]),
+    dict(name='BOSS 사라 케리건', limit=95, g=[('kerrigan', 1, 5.0, 0), ('hydralisk', 28, 0.52, 3), ('ultralisk', 7, 2.1, 12)], boss=True),
+    dict(name='FINAL 짐 레이너',  limit=100, g=[('rayner', 1, 6.0, 0), ('marine', 28, 0.46, 4), ('firebat', 18, 0.70, 8), ('battlecruiser', 6, 2.6, 14)], boss=True),
 ]
 
 
+def wave_groups(n):
+    """웨이브 그룹을 (key, count, gap, delay, burst) 로 정규화 (4요소 그룹은 burst=1)."""
+    out = []
+    for g in WAVES[n - 1]['g']:
+        if len(g) >= 5:
+            out.append((g[0], int(g[1]), float(g[2]), float(g[3]), max(1, int(g[4]))))
+        else:
+            out.append((g[0], int(g[1]), float(g[2]), float(g[3]), 1))
+    return out
+
+
 def wave_hp_mul(n):
-    """라운드 체력 배율 (1 라운드 = ×1.0)."""
+    """라운드 체력 배율 (1 라운드 = ×1.0 · 20라운드 = ×16.35)."""
     k = max(0, n - 1)
     return 1.0 + 0.20 * k + 0.032 * k * k
 
 
 def wave_atk_mul(n):
+    """라운드 공격력 배율 (20라운드 = ×3.09)."""
     return 1.0 + 0.11 * max(0, n - 1)
 
 
@@ -288,7 +302,7 @@ def wave_grant(n, income_lv=0):
 
 
 def wave_total(n):
-    return sum(c for (_k, c, _gap, _d) in WAVES[n - 1]['g'])
+    return sum(c for (_k, c, _gap, _d, _b) in wave_groups(n))
 
 
 def wave_limit(n):
@@ -306,9 +320,9 @@ UPGRADES = {
 }
 UP_ORDER = ['atk', 'def', 'hp', 'range', 'storm', 'income']
 
-MAX_ALIVE = 70               # 동시 생존 적 상한
-ENEMY_ALLY_DMG_MUL = 0.62    # 적 → 아군 피해 보정 (매운맛: 0.55 → 0.62)
-ENEMY_CORE_DMG_MUL = 0.55    # 적 → 본부(코어) 피해 보정 (0.5 → 0.55)
+MAX_ALIVE = 80               # 동시 생존 적 상한
+ENEMY_ALLY_DMG_MUL = 0.62    # 적 → 아군 피해 보정 (불지옥: 적 물량·체력·공격력·기동 상향으로 압박, 보정은 유지)
+ENEMY_CORE_DMG_MUL = 0.58    # 적 → 본부(코어) 피해 보정 (매운맛: 0.55 → 0.58)
 START_CITIZENS = 5
 PREP_NEXT = 9.0              # 자동진행 시 정비 시간
 TIER_LEVEL = {1: 1, 2: 3, 3: 6}
@@ -748,11 +762,11 @@ class Session:
     def begin_wave(self):
         if self.phase != 'prep' or self.over or self.won:
             return '지금은 라운드를 시작할 수 없습니다'
-        w = WAVES[self.level - 1]
         q = []
-        for (k, count, gap, delay) in w['g']:
+        for (k, count, gap, delay, burst) in wave_groups(self.level):
             for i in range(count):
-                q.append((delay + i * gap, k))
+                # burst 마릿수씩 한꺼번에(0.04초 간격) 몰려 나오고, 다음 버스트는 gap 초 뒤
+                q.append((delay + (i // burst) * gap + (i % burst) * 0.04, k))
         q.sort(key=lambda a: a[0])
         self.queue = q
         self.wave_t = 0.0
@@ -1970,8 +1984,8 @@ class Game:
             "chs": self.chat_seq,
             "sm": WAVE_MAX,
             "tm": round(self.time, 1),
-            "wv": [{'n': WW['name'], 'g': [[k, c] for (k, c, _g, _d) in WW['g']], 'boss': 1 if WW.get('boss') else 0,
-                    'limit': WW.get('limit', 60)} for WW in WAVES],
+            "wv": [{'n': WW['name'], 'g': [[k, c] for (k, c, _g, _d, _b) in wave_groups(i + 1)], 'boss': 1 if WW.get('boss') else 0,
+                    'limit': WW.get('limit', 60)} for i, WW in enumerate(WAVES)],
         }
 
     def snapshot(self, s):
