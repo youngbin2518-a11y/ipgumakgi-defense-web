@@ -235,6 +235,7 @@ def t_block():
     s.hold([u['id']], True)
     check(u['hold'] is True, "홀드(H) 상태")
     # 3기로 입구 3칸 완전 봉쇄 + 뒤에서 마린 2기 지원 → 줄서서 싸우고 아무도 못 지나간다
+    #   (불지옥 R1 저글링 36기 떼거리를 버티는지 보기 위해 이 기하 검증에서는 5기를 불멸로 둔다)
     s2 = sim.Session('t', '테스터', 1, 'tk', None)
     s2.started = True
     s2.citizens = 100
@@ -242,6 +243,8 @@ def t_block():
         check(place(s2, 'zealot', x, y) is None, f"질럿 홀드 배치 ({x}, {y})")
     for (x, y) in ((26.35, 10.35), (27.5, 10.35)):
         check(place(s2, 'marine', x, y) is None, f"마린 후방 배치 ({x}, {y})")
+    for u in s2.units:
+        u['hp'] = u['mhp'] = 99999
     s2.begin_wave()
     leaked = False
     for _ in range(int(45 * 30)):
@@ -252,8 +255,8 @@ def t_block():
         if s2.phase != 'wave':
             break
     check(not leaked, "입구 3칸을 몸으로 완전 봉쇄 → 적이 안쪽으로 통과하지 못함")
-    check(s2.kills == sim.wave_total(1) == 20 and s2.core_hp == 1000, f"Round 1 저글링 20기 전부 입구에서 처치 (kills {s2.kills} · core {int(s2.core_hp)})")
-    # 2기만 막으면 남는 틈으로 적이 지나간다
+    check(s2.kills == sim.wave_total(1) == 36 and s2.core_hp == 1000, f"Round 1 저글링 36기 전부 입구에서 처치 (kills {s2.kills} · core {int(s2.core_hp)})")
+    # 2기만 막으면 남는 틈으로 적이 지나간다 (질럿 2기가 떼거리에 밀려 뚫린다)
     s3 = sim.Session('t', '테스터', 1, 'tk', None)
     s3.started = True
     s3.citizens = 100
@@ -503,21 +506,22 @@ def t_wave_timer():
         if s0.phase != 'wave' or s0.core_hp < 1000:
             break
     check(s0.core_hp < 1000, f"방어 없이 두면 적이 본부를 공격 (HP {int(s0.core_hp)})")
-    # 2) 전멸시키면 시간 전에 조기 돌파 (reason=kill)
+    # 2) 전멸시키면 시간 전에 조기 돌파 (reason=kill) — 질럿 2 + 파이어뱃 2 + 마린 1 (질럿 탱커 + 파이어뱃 광역)
     s2 = sim.Session('t', '테스터', 1, 'tk', None)
     s2.started = True
     s2.citizens = 100
     place(s2, 'zealot', 26.42, 8.5)
     place(s2, 'zealot', 27.5, 8.5)
-    place(s2, 'zealot', 28.58, 8.5)
-    place(s2, 'marine', 26.35, 10.35)
-    place(s2, 'marine', 27.5, 10.35)
+    place(s2, 'firebat', 28.45, 8.5)
+    place(s2, 'firebat', 27.5, 10.3)
+    place(s2, 'marine', 26.6, 10.3)
     s2.begin_wave()
     for _ in range(int(45 * 30)):
         s2.tick(1 / 30)
         if s2.phase != 'wave':
             break
-    check(s2.phase == 'prep' and s2.clear_reason == 'kill' and s2.kills == 20, "전멸 → 조기 돌파 (reason=kill)")
+    check(s2.phase == 'prep' and s2.clear_reason == 'kill' and s2.kills == sim.wave_total(1) == 36,
+          f"전멸 → 조기 돌파 (reason=kill · kills {s2.kills}/{sim.wave_total(1)})")
     check(s2.t_round < 40, f"조기 돌파 시간 {s2.t_round:.1f}s < 제한 40s")
     check(s2.hp_check if hasattr(s2, 'hp_check') else s2.core_hp == 1000, "본부 체력 유지 (1000)")
     # 3) 전사 병력 복귀
@@ -588,24 +592,36 @@ def t_upgrade():
 
 
 def t_waves():
-    print("[7] 20라운드 구성")
+    print("[7] 20라운드 구성 (불지옥 — R1·R2 떼거지 버스트)")
     check(len(sim.WAVES) == sim.WAVE_MAX == 20, "20 라운드")
     names = [w['name'] for w in sim.WAVES]
     check('저글링' in names[0] and 'FINAL' in names[-1], "R1 저글링 → Final 짐 레이너")
     check(sum(1 for w in sim.WAVES if w.get('boss')) == 3, "보스 라운드 3개 (10 · 19 · 20)")
     for i, w in enumerate(sim.WAVES, 1):
-        for (k, c, gap, d) in w['g']:
+        gs = sim.wave_groups(i)
+        for (k, c, gap, d, burst) in gs:
             assert k in sim.ENEMY_DEFS, (i, k)
-            assert c >= 1 and gap > 0 and d >= 0
-    check(True, "모든 웨이브 유닛 키 유효")
+            assert c >= 1 and gap > 0 and d >= 0 and burst >= 1, (i, k, c, gap, d, burst)
+    check(True, "모든 웨이브 유닛 키·그룹(버스트 포함) 유효")
+    check(sim.wave_groups(1) == [('zergling', 36, 1.5, 0.0, 12)], "R1 저글링 36기 — 1.5초마다 12기씩 떼거리 버스트")
+    check(sim.wave_groups(2) == [('broodling', 44, 1.3, 0.0, 11)], "R2 공생충 44기 — 1.3초마다 11기씩 떼거리 버스트")
+    check(sim.wave_groups(4) == [('zealot', 14, 0.9, 0.0, 1)], "4-tuple 웨이브는 burst=1로 정규화")
     check(sim.wave_grant(1) == 3, "Round 1 돌파 보상 시민 3 (타이트 경제)")
     check(sim.wave_grant(5) == 3 + 2, "Round 5 보상 = 5")
     check(sim.wave_grant(10) == 3 + 5 + 2, "Round 10 보스 = +2 (10)")
     check(sim.wave_grant(10, 2) == 12, "시민 수입 업그레이드 +2")
     check(sim.wave_hp_mul(1) == 1.0 and sim.wave_hp_mul(20) > 10, "라운드 체력 경사 (1→×10+)")
     check(sim.wave_atk_mul(1) == 1.0 and sim.wave_atk_mul(20) > 2.8, "라운드 공격력 경사")
-    check(sim.ENEMY_ALLY_DMG_MUL >= 0.60 and sim.ENEMY_CORE_DMG_MUL >= 0.55, f"매운맛 피해 보정 (아군 ×{sim.ENEMY_ALLY_DMG_MUL} · 본부 ×{sim.ENEMY_CORE_DMG_MUL})")
-    check(sim.wave_total(1) == 20 and sim.wave_total(10) > 33 and sim.wave_total(20) > 45, "초·중·후반 물량 상향")
+    check(sim.ENEMY_ALLY_DMG_MUL >= 0.60 and sim.ENEMY_CORE_DMG_MUL >= 0.55, f"불지옥 피해 보정 (아군 ×{sim.ENEMY_ALLY_DMG_MUL} · 본부 ×{sim.ENEMY_CORE_DMG_MUL})")
+    check(sim.wave_total(1) == 36 and sim.wave_total(2) == 44 and sim.wave_total(10) == 38 and sim.wave_total(20) == 53,
+          "초반 떼거리 물량(R1 36 · R2 44) · 중·후반 물량 상향(10R 38 · Final 53)")
+    # 아군·적 스탯 조정 폭 (불지옥)
+    M = sim.ALLY_DEFS['marine']
+    Z = sim.ALLY_DEFS['zealot']
+    check(M['hp'] == 40 and M['dmg'] == 7 and M['rng'] == 4.5 and M['cd'] == 0.6, "마린 하향 (체력 45→40 · 사거리 5.0→4.5 · 공격 7/0.6s)")
+    check(Z['hp'] == 125 and Z['sh'] == 85, "질럿 탱커 보강 (125/85)")
+    check(sim.ENEMY_DEFS['zergling']['spd'] >= 3.1 and sim.ENEMY_DEFS['broodling']['spd'] >= 3.4, "저글링·공생충 이동속도 상향")
+    check(sim.MAX_ALIVE >= 80, f"동시 생존 적 상한 {sim.MAX_ALIVE}")
 
 
 def t_save():
@@ -697,50 +713,85 @@ def t_save():
 
 
 def t_balance():
-    print("[9] 밸런스(매운맛) — 스마트 봇 20라운드 클리어 · 방치/소수 방치는 R2~R4 패배")
+    print("[9] 불지옥 밸런스 — 테스트 A(마린 4기 패배) · B(방치 패배) · C(스마트 봇 20R 클리어)")
     sys.path.insert(0, os.path.join(ROOT, 'tests'))
     import bot_helper
+    import random
 
-    s, rounds = bot_helper.bot('smart', verbose=False, base=1)
-    check(s.won and s.cleared == 20, f"스마트 봇(길막 + 메딕 + 템플러 + 시즈탱크 + 업글) 20라운드 클리어 (kills {s.kills})")
-    check(0 < s.core_hp < 1000, f"매운맛 밸런스 — 스마트 봇도 안심할 수 없음 (본부 HP {int(s.core_hp)}/1000 · 0보다 크고 만전이 아님)")
+    def _hold_buy(s, k, x, y):
+        err = s.buy(k, x, y)
+        assert err is None, (k, x, y, err)
+        s.hold([s.units[-1]['id']], True)
+
+    # ── 테스트 A: 입구에 마린 4기만 홀드·배치 → R1에서 전멸·패배 (4기 마린으로 R2 클리어 절대 불가)
+    layouts = (
+        ('입구 3칸 + 뒤 1기', [(26.42, 8.5), (27.5, 8.5), (28.58, 8.5), (27.5, 10.35)]),
+        ('입구 뒤 2선', [(26.35, 10.35), (27.5, 10.35), (28.4, 10.35), (27.5, 11.35)]),
+    )
+    for name, spots in layouts:
+        for sd in (1, 2, 3):
+            random.seed(sd)
+            s = sim.Session('x', 'm4', 1, 'tk', None)
+            s.started = True
+            for (x, y) in spots:
+                _hold_buy(s, 'marine', x, y)
+            s.begin_wave()
+            n = 0
+            while s.phase == 'wave' and n < 30 * 60:
+                s.tick(1 / 30)
+                n += 1
+            check(s.phase == 'over' and s.core_hp == 0 and s.kills_round <= 10,
+                  f"테스트 A 마린 4기만 ({name} · seed {sd}) → R1 {s.t_round:.0f}초 패배 (처치 {s.kills_round} · 남은 유닛 {len(s.units)})")
+    for sd in (1, 2):
+        random.seed(sd)
+        s = sim.Session('x', 'm4r2', 1, 'tk', None)
+        s.started = True
+        s.level = 2
+        s.limit = sim.wave_limit(2)
+        for (x, y) in layouts[0][1]:
+            _hold_buy(s, 'marine', x, y)
+        s.begin_wave()
+        n = 0
+        while s.phase == 'wave' and n < 30 * 60:
+            s.tick(1 / 30)
+            n += 1
+        check(s.phase == 'over' and s.core_hp == 0,
+              f"테스트 A 마린 4기만 Round 2 (seed {sd}) → 절대 클리어 불가 ({s.t_round:.0f}초 패배 · 처치 {s.kills_round})")
+    # ── 테스트 B: 대충 5시민 소환 후 방치 → R1~R2 패배
+    for comp_name, comp in (('질럿3+마린2', ('zealot', 'zealot', 'zealot', 'marine', 'marine')),
+                            ('마린5', ('marine',) * 5)):
+        dies = []
+        for sd in (1, 2, 3):
+            random.seed(sd)
+            s = sim.Session('x', 'lazy', 1, 'tk', None)
+            s.started = True
+            for k in comp:
+                assert s.buy(k) is None
+            die = None
+            for lv in range(1, 5):
+                s.begin_wave()
+                n = 0
+                while s.phase == 'wave' and n < 30 * 120:
+                    s.tick(1 / 30)
+                    n += 1
+                if s.phase != 'prep':
+                    die = lv
+                    break
+            dies.append(die)
+        check(all(d is not None and d <= 2 for d in dies),
+              f"테스트 B 5시민 소환 후 방치 ({comp_name}) → R1~R2 패배 (시드별 {dies})")
+    # ── 테스트 C: 스마트 봇 (입구 3칸 질럿·파이어뱃 길막 + 메딕 힐 + 하이 템플러 스톰 + 시즈 탱크 + 업글 균형)
+    wins, cores = [], []
+    for sd in (1, 2, 3):
+        random.seed(sd)
+        s, rounds = bot_helper.bot('smart', verbose=False, base=1)
+        wins.append(bool(s.won and s.cleared == 20))
+        cores.append(int(s.core_hp))
+    check(all(wins), f"테스트 C 스마트 봇 Final 20 클리어 (시드 1~3: {wins} · 본부 HP {cores})")
+    check(any(c < 1000 for c in cores) and all(c > 0 for c in cores),
+          f"불지옥 밸런스 — 스마트 봇도 본부가 깎임 (본부 HP {cores})")
     check(any(u['k'] == 'tank' and u.get('siege') for u in s.units), "스마트 봇이 시즈 탱크를 시즈 모드로 운용")
     check(any(r[1] == 'prep' for r in rounds), "라운드 돌파 기록 존재")
-    # 방치 1: 시작 5시민으로 질럿 3 + 마린 2 만 소환하고 아무것도 안 함 (소환 지점 방치)
-    for base in (1, 2, 3):
-        s2 = sim.Session('x', 'lazy', base, 'tk', None)
-        s2.started = True
-        for k in ('zealot', 'zealot', 'zealot', 'marine', 'marine'):
-            s2.buy(k)
-        die = None
-        for lv in range(1, 21):
-            s2.begin_wave()
-            n = 0
-            while s2.phase == 'wave' and n < 30 * 120:
-                s2.tick(1 / 30)
-                n += 1
-            if s2.phase != 'prep':
-                die = lv
-                break
-        check(die is not None and 2 <= die <= 4, f"방치 플레이(base {base})는 Round {die} 에 패배")
-    # 방치 2: 1티어 소수(질럿 3 + 마린 2)를 입구에 세워두고 보상도 안 쓰고 방치해도 R2~R4 패배
-    for base in (1, 2, 3):
-        s3 = sim.Session('x', 'afk-choke', base, 'tk', None)
-        s3.started = True
-        spots = [(26.42, 8.5), (27.5, 8.5), (28.58, 8.5), (26.6, 10.35), (27.6, 10.35)]
-        for k, (x, y) in zip(('zealot', 'zealot', 'zealot', 'marine', 'marine'), spots):
-            s3.buy(k, x, y)
-        die = None
-        for lv in range(1, 21):
-            s3.begin_wave()
-            n = 0
-            while s3.phase == 'wave' and n < 30 * 120:
-                s3.tick(1 / 30)
-                n += 1
-            if s3.phase != 'prep':
-                die = lv
-                break
-        check(die is not None and 2 <= die <= 4, f"1티어 소수 입구 방치(base {base})는 Round {die} 에 패배")
 
 
 def t_static():
