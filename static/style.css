@@ -71,8 +71,10 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
 #miniWrap { position: absolute; left: 6px; bottom: 6px; border: 1px solid #5560b8; border-radius: 6px; overflow: hidden; background: #070a16; box-shadow: 0 3px 12px rgba(0,0,0,0.55); }
 #minimap { display: block; width: 256px; height: 192px; cursor: pointer; }
 
-#selBar { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; background: rgba(10,13,34,0.9); border: 1px solid #6c5bd6; border-radius: 8px; padding: 5px 10px; font-size: 12px; z-index: 6; }
-#selBar .selMain { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+#selBar { position: absolute; right: 352px; bottom: 10px; display: flex; align-items: center; gap: 8px; background: rgba(10,13,34,0.9); border: 1px solid #6c5bd6; border-radius: 8px; padding: 5px 10px; font-size: 12px; z-index: 6; max-width: calc(100% - 352px - 272px); }
+#selBar .selMain { display: flex; align-items: center; gap: 8px; white-space: nowrap; min-width: 0; overflow: hidden; flex: 0 1 auto; }
+#selBar .selBtns { display: flex; gap: 6px; flex: none; }
+#selBar #selStat { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #selBar b { color: #ffe27a; font-size: 14px; }
 #selBar #selKills { color: #9ff2c4; }
 #btnSell { background: #5b1f35; border: 1px solid #ff7096; color: #ffd6e2; border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 700; }
@@ -226,7 +228,7 @@ body.mobile-land #timer { font-size: 16px; }
 body.mobile-land #waveInfo { font-size: 10px; }
 body.mobile-land #miniWrap { left: 4px; bottom: 4px; }
 body.mobile-land #minimap { width: 128px; height: 96px; }
-body.mobile-land #selBar { bottom: 6px; padding: 3px 6px; font-size: 10.5px; }
+body.mobile-land #selBar { right: 216px; bottom: 6px; padding: 3px 6px; font-size: 10.5px; max-width: calc(100% - 216px - 140px); }
 body.mobile-land #selBar b { font-size: 12px; }
 body.mobile-land #btnStart { padding: 7px 14px; font-size: 13.5px; bottom: 38px; right: 4px; }
 body.mobile-land #actionBar { right: 4px; bottom: 4px; gap: 3px; }
