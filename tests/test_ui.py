@@ -128,8 +128,9 @@ def wait_joined(page):
     page.wait_for_timeout(300)
 
 
-def wait_wave_end(page, timeout=180000):
-    lv0 = page.evaluate("() => G.p.lv")
+def wait_wave_end(page, timeout=180000, lv0=None):
+    if lv0 is None:
+        lv0 = page.evaluate("() => G.p.lv")
     page.wait_for_function("(lv0) => (G.p.ph === 'prep' && G.p.lv > lv0) || G.p.ov || G.p.wn", arg=lv0, timeout=timeout)
     page.wait_for_timeout(300)
 
@@ -235,51 +236,57 @@ def main():
               f"보라 플랫폼 클릭 → 그 좌표에 직접 배치 ({z0 and (z0['x'], z0['y'])})")
         check(s["pending"] is None and not s["cancelPlace"] and s["cardSel"] == [], "배치 후 배치 대기 해제")
         check(s["ci"] == 4, "시민 5→4 차감")
-        # 나머지 4기 — 각기 다른 플랫폼 좌표에 직접 배치
-        spots = [("zealot", 24.0, 12.0), ("zealot", 25.0, 13.5), ("marine", 25.0, 12.0), ("marine", 26.0, 13.5)]
+        # 나머지 3기 — 각기 다른 플랫폼 좌표에 직접 배치 (불지옥 오프닝: 질럿 2 + 파이어뱃 1 + 마린 1)
+        spots = [("zealot", 24.0, 12.0), ("firebat", 25.0, 13.5), ("marine", 25.0, 12.0)]
         for (k, wx, wy) in spots:
             place_card(page, k, wx, wy)
         page.wait_for_timeout(300)
         s = st(page)
         keys = [u["k"] for u in s["un"]]
-        check(keys == ["zealot", "zealot", "zealot", "marine", "marine"], f"카드→좌표 배치 5회 → 유닛 {keys}")
+        check(keys == ["zealot", "zealot", "firebat", "marine"], f"카드→좌표 배치 4회 → 유닛 {keys}")
         check(s["ci"] == 0, "시민 5 → 0")
-        want = [(26.0, 12.0), (24.0, 12.0), (25.0, 13.5), (25.0, 12.0), (26.0, 13.5)]
-        check(all(abs(u["x"] - w[0]) < 0.15 and abs(u["y"] - w[1]) < 0.15 for u, w in zip(s["un"], want)), "5기 모두 클릭한 좌표 그대로에 배치")
+        want = [(26.0, 12.0), (24.0, 12.0), (25.0, 13.5), (25.0, 12.0)]
+        check(all(abs(u["x"] - w[0]) < 0.15 and abs(u["y"] - w[1]) < 0.15 for u, w in zip(s["un"], want)), "4기 모두 클릭한 좌표 그대로에 배치")
         shot(page, "03_desktop_placed")
         # 잠긴 카드 클릭 → 거부 토스트 (유닛 수 유지 · 배치 대기 진입 안 함)
         page.click('.card[data-k="tank"]')
         page.wait_for_timeout(350)
         s = st(page)
-        check(len(s["un"]) == 5 and any("해금" in t for t in s["toast"]), "잠금 카드(Tier2) 클릭 → 거부 토스트")
+        check(len(s["un"]) == 4 and any("해금" in t for t in s["toast"]), "잠금 카드(Tier2) 클릭 → 거부 토스트")
         check(s["pending"] is None, "잠금 카드는 배치 대기로 들어가지 않음")
 
         print("4) 선택(F) → 우클릭 이동(입구) → 홀드(H)")
         page.keyboard.press("f")
         page.wait_for_timeout(200)
         s = st(page)
-        check(len(s["sel"]) == 5, "F 전체 선택 5기")
-        check("5기 선택됨" in s["hud"]["hint"], "선택 힌트 표시")
+        check(len(s["sel"]) == 4, "F 전체 선택 4기")
+        check("4기 선택됨" in s["hud"]["hint"], "선택 힌트 표시")
         right_click_world(page, 27.5, 8.8)
         page.wait_for_timeout(2600)
         s = st(page)
         moved = [u for u in s["un"] if 25.5 < u["x"] < 29.0 and 7.0 < u["y"] < 11.5]
-        check(len(moved) >= 4, f"우클릭 이동 → 유닛이 언덕 입구(열 26~28, 행 7~11)로 이동 ({len(moved)}/5)")
+        check(len(moved) >= 3, f"우클릭 이동 → 유닛이 언덕 입구(열 26~28, 행 7~11)로 이동 ({len(moved)}/4)")
         check(any(u["k"] == "zealot" and abs(u["y"] - 8.6) < 1.3 for u in s["un"]), "질럿이 입구 길목에 도달")
-        # 정확한 입구 3칸 진형으로 개별 이동 (질럿 3기 전열 · 마린 2기 후열) → 전멸 길막 검증을 결정적으로
+        # 정확한 입구 3칸 진형으로 개별 이동 (질럿 2기 + 파이어뱃 1기 전열 · 마린 1기 후열) → 불지옥 오프닝 공략
         zs = [u for u in s["un"] if u["k"] == "zealot"]
+        fbs = [u for u in s["un"] if u["k"] == "firebat"]
         ms = [u for u in s["un"] if u["k"] == "marine"]
-        for u, (x, y) in zip(zs, [(26.42, 8.5), (27.5, 8.5), (28.58, 8.5)]):
+        for u, (x, y) in zip(zs, [(26.42, 8.5), (27.5, 8.5)]):
             page.evaluate("([id, x, y]) => Net.send({t:'move', ids:[id], x, y})", [u["id"], x, y])
-        for u, (x, y) in zip(ms, [(26.6, 10.35), (27.6, 10.35)]):
+        for u, (x, y) in zip(fbs, [(28.45, 8.5)]):
+            page.evaluate("([id, x, y]) => Net.send({t:'move', ids:[id], x, y})", [u["id"], x, y])
+        for u, (x, y) in zip(ms, [(27.5, 10.3)]):
             page.evaluate("([id, x, y]) => Net.send({t:'move', ids:[id], x, y})", [u["id"], x, y])
         page.wait_for_timeout(2600)
         s = st(page)
         zs2 = [u for u in s["un"] if u["k"] == "zealot"]
         ms2 = [u for u in s["un"] if u["k"] == "marine"]
-        check(all(abs(u["x"] - x) < 0.25 and abs(u["y"] - y) < 0.25 for u, (x, y) in zip(zs2, [(26.42, 8.5), (27.5, 8.5), (28.58, 8.5)])),
-              f"질럿 3기가 입구 3칸에 정확히 진형 구성 ({[(u['x'], u['y']) for u in zs2]})")
-        check(all(abs(u["y"] - 10.35) < 0.3 for u in ms2), f"마린 2기가 후열 ({[(u['x'], u['y']) for u in ms2]})")
+        fb2 = [u for u in s["un"] if u["k"] == "firebat"]
+        check(all(abs(u["x"] - x) < 0.25 and abs(u["y"] - y) < 0.25 for u, (x, y) in zip(zs2, [(26.42, 8.5), (27.5, 8.5)])),
+              f"질럿 2기가 입구 왼쪽·가운데 칸에 정확히 진형 구성 ({[(u['x'], u['y']) for u in zs2]})")
+        check(all(abs(u["x"] - 28.45) < 0.3 and abs(u["y"] - 8.5) < 0.3 for u in fb2),
+              f"파이어뱃이 입구 오른쪽 칸 (28.45, 8.5) 에 자리 ({[(u['x'], u['y']) for u in fb2]})")
+        check(all(abs(u["y"] - 10.3) < 0.3 for u in ms2), f"마린이 후열 ({[(u['x'], u['y']) for u in ms2]})")
         page.keyboard.press("h")
         page.wait_for_timeout(350)
         s = st(page)
@@ -364,10 +371,10 @@ def main():
         front = [u for u in s["un"] if u["y"] < 11.0]
         check(len(front) >= 2, f"홀드한 유닛이 입구에 버티며 교전 ({len(front)}기)")
         shot(page, "06_desktop_battle")
-        wait_wave_end(page)
+        wait_wave_end(page, lv0=1)   # R1 돌파는 빠를 수 있음(불지옥 오프닝으로 조기 전멸) — 시작 전 Level 1 을 기준으로 기다린다
         s = st(page)
         check(s["pph"] == "prep" and s["lv"] == 2, "ROUND 1 돌파 → Level 2")
-        check(15 <= s["k"] <= 36, f"처치 {s['k']}/36기 — 3질럿+2마린 봉쇄로 20여 기 처치 후 시간 생존 (본부 {s['hp']})")
+        check(20 <= s["k"] <= 36, f"처치 {s['k']}/36기 — 질럿2+파이어뱃+마린 입구 3칸 봉쇄로 저글링 36기 떼거리 처치·돌파 (본부 {s['hp']})")
         check(s["ci"] > 0, f"돌파 보상 시민 지급 (시민 {s['ci']})")
         check(s["hud"]["lv"] == "2" and s["hud"]["startLbl"] == "ROUND 2", "HUD Level 2 · ROUND 2 버튼")
         shot(page, "07_desktop_cleared")
