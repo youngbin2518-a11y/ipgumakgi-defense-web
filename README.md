@@ -106,8 +106,8 @@ static/js/render.js    카메라(핀치/휠/팬/미니맵) · 지형/배치 하�
 static/js/hud.js       HUD·상점 카드 22·업그레이드 카드 6·선택 바·Level 패널·정보 탭·채팅·로비/결과/도움말
 static/js/main.js      상태 G·스냅샷 처리·이벤트(SFX/배너)·포인터/키보드 입력·미니맵 클릭·드래그 앤 드롭·박스 선택
 static/js/net.js       WebSocket→폴링 폴백 (범용) · view.js 모바일 가로/회전 · audio.js Web Audio BGM/SFX · save.js 세이브
-static/js/sprites_data.js  리마스터 스프라이트 34종을 data URL 로 담은 번들(GitHub 웹 업로드용 — art.js·hud.js 가 우선 사용)
-static/sprites/*.png   리마스터 스프라이트 34개(유닛 25 + 건물 4 + 다프레임 시트 5 — 원본 파일)
+static/js/sprites_data.js  리마스터 스프라이트 31종을 data URL 로 담은 번들(art.js·hud.js 가 우선 사용 · 나머지 3종 tank·hero_archon·bld_evo 는 미사용이라 요청 생략)
+static/sprites/*.png   리마스터 스프라이트 34개(유닛 25 + 건물 4 + 다프레임 시트 5 — 로컬 원본 · 저장소에는 번들만 포함)
 tests/test_sim.py      서버 규칙 테스트 (9묶음: 지형/상점/길막/웨이브/업글/20라운드/세이브·실시간/밸런스/정적 계약)
 tests/test_ui.py       헤드리스 크롬 UI·조작·실시간·모바일 테스트 + 스크린샷(01~12)
 tests/bot_helper.py    밸런스 봇(스마트: 길막+골라서+업글 → 20라운드 클리어 / 방치: Round 3 패배)
