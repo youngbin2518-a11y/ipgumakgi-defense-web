@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#070a14">
+<meta name="description" content="스타크래프트1 우주 플랫폼 감성 「골라서 개인입구막기」 — 좁은 입구를 유닛·건물로 골라서 막고 20개 라운드를 버텨라! 실시간 TOP10·채팅·관전">
+<title>골라서 개인입구막기 · 우주 플랫폼 입구 방어</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app">
+
+  <header id="topbar">
+    <div class="brand"><span class="b1">🛡️ 골라서 개인입구막기</span><span class="b2">SPACE PLATFORM</span></div>
+    <div id="hudLevel" class="hudLevel"><span class="hlLbl">Level</span> <b id="lvNum">1</b><span class="hlMax">/20</span> <span id="lvName" class="lvName"></span></div>
+    <div class="resRow">
+      <div class="res" title="시민 — 유닛 구매·업그레이드에 사용 (라운드 돌파마다 지급 · 저축 가능)"><span class="ric">👤</span><b id="hudCit">0</b></div>
+      <div class="res" title="처치한 적"><span class="ric">💀</span><b id="hudKills">0</b></div>
+      <div class="res core" title="기지 본부(코어) 체력 — 0이 되면 패배"><span class="ric">🏰</span><b id="hudCore">1000</b><span class="coreBar"><i id="coreFill"></i></span></div>
+      <div class="res" title="배치된 아군 유닛·건물"><span class="ric">🛡️</span><b id="hudUnits">0</b></div>
+    </div>
+    <div class="topbtns">
+      <button id="spd1" class="tbtn on" title="배속 1x">1x</button>
+      <button id="spd2" class="tbtn" title="배속 2x">2x</button>
+      <button id="spd3" class="tbtn" title="배속 3x">3x</button>
+      <button id="btnAuto" class="tbtn" title="정비 시간이 끝나면 자동으로 라운드 시작">자동 OFF</button>
+      <button id="btnRank" class="tbtn" title="TOP 10 랭킹">TOP10</button>
+      <button id="btnLand" class="tbtn hidden" title="가로 화면 고정/해제">🔄 가로</button>
+      <button id="btnHelp" class="tbtn" title="도움말">?</button>
+      <button id="btnSound" class="tbtn" title="전체 소리">🔊</button>
+      <button id="btnBgm" class="tbtn on" title="배경음악 ON/OFF">🎵</button>
+      <button id="btnChat" class="tbtn" title="실시간 채팅">💬<span id="chatBadge" class="chatBadge hidden">0</span></button>
+    </div>
+  </header>
+
+  <div id="midRow">
+    <main id="stage">
+      <canvas id="game"></canvas>
+
+      <!-- 좌상단 Level 현황 (원작 스샷처럼 기지별 레벨 목록) -->
+      <div id="lvPanel">
+        <div class="lvHead">Level</div>
+        <div id="lvList"></div>
+      </div>
+
+      <!-- 상단 중앙 타이머 + 라운드 정보 -->
+      <div id="topCenter">
+        <div id="timer">00:00</div>
+        <div id="waveInfo"><b id="waveName">-</b> <span id="waveSub"></span></div>
+      </div>
+
+      <div id="specBar" class="hidden"><span id="specText">👁 관전 중</span><button id="specBack" type="button">내 기지로 돌아가기</button></div>
+      <div id="banner"></div>
+      <div id="toasts"></div>
+
+      <!-- 하단 왼쪽: 미니맵 (원작 스샷과 같은 위치) -->
+      <div id="miniWrap">
+        <canvas id="minimap" width="256" height="192"></canvas>
+      </div>
+
+      <!-- 하단 중앙: 선택 유닛 정보 -->
+      <div id="selBar" class="hidden">
+        <div class="selMain">
+          <b id="selName">-</b>
+          <span id="selStat"></span>
+          <span id="selKills"></span>
+        </div>
+        <div class="selBtns">
+          <button id="btnSell" type="button">판매 (60%)</button>
+          <button id="btnFocus" type="button" class="hidden">일점사 해제</button>
+        </div>
+      </div>
+
+      <button id="btnStart" class="hidden">▶ <b id="startLbl">ROUND 1</b> 시작</button>
+      <div id="hintBar"></div>
+    </main>
+
+    <aside id="side">
+      <div id="sideTabs">
+        <button class="stab on" data-tab="shop">🛒 유닛 선택</button>
+        <button class="stab" data-tab="up">⬆ 업그레이드</button>
+        <button class="stab" data-tab="info">📊 정보</button>
+      </div>
+      <div id="tabShop" class="tabPane">
+        <div id="shopHint">유닛을 <b>골라서</b> 누른 뒤, 기지 안의 초록 칸을 탭/클릭해 배치하세요 · 같은 유닛을 다시 누르면 해제</div>
+        <div id="shopGrid"></div>
+      </div>
+      <div id="tabUp" class="tabPane hidden">
+        <div id="upHint">시민을 모아 업그레이드하세요 — 유닛·건물이 강해집니다</div>
+        <div id="upList"></div>
+      </div>
+      <div id="tabInfo" class="tabPane hidden">
+        <div class="infoBox">
+          <div class="ibHead">다음 라운드</div>
+          <div id="infoNext">-</div>
+        </div>
+        <div class="infoBox">
+          <div class="ibHead">실시간 접속자 <span class="tvHint">닉네임 탭 = 관전</span></div>
+          <div id="onlineBox" class="spList"><div class="spEmpty">접속자 정보를 불러오는 중…</div></div>
+        </div>
+        <div class="infoBox">
+          <div class="ibHead">★ TOP 10 랭킹 <span class="tvHint">LIVE</span></div>
+          <ol id="rankBox" class="spList"><li class="spEmpty">아직 기록이 없습니다</li></ol>
+        </div>
+        <div class="infoBox">
+          <div class="ibHead">돌파 소식</div>
+          <div id="annBox" class="spList"><div class="spEmpty">돌파 소식이 여기에 표시됩니다</div></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 실시간 채팅 패널 (💬 버튼으로 열고 닫음) -->
+  <div id="chatPanel" class="hidden" aria-label="실시간 채팅">
+    <div class="chatHead">
+      <span class="chTitle">💬 실시간 채팅</span>
+      <span class="chOnline"><b id="chatOnline">0</b>명 접속</span>
+      <button id="chatClose" type="button" title="채팅 닫기">✕</button>
+    </div>
+    <div id="chatList" role="log" aria-live="polite"><div class="chatEmpty">아직 채팅이 없습니다 — 친구에게 한마디!</div></div>
+    <div class="chatInputRow">
+      <input id="chatInput" type="text" maxlength="120" placeholder="메시지 입력 (Enter 전송)" autocomplete="off" enterkeyhint="send">
+      <button id="chatSend" type="button">전송</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 로비 ===================== -->
+<div id="lobbyOverlay" class="overlay">
+  <div class="panel bigPanel">
+    <div class="logo">
+      <div class="logoTitle">🛡️ 골라서 개인입구막기</div>
+      <div class="logoSub">스타크래프트1 우주 플랫폼(Space Platform) · 독립 방어 기지 · 좁은 입구 길막 · 20 ROUND · 실시간 TOP10</div>
+    </div>
+    <div class="lobbyBody">
+      <div class="lobbyRow">
+        <div class="field">
+          <label>닉네임</label>
+          <input id="nickInput" maxlength="12" placeholder="닉네임 입력" autocomplete="off">
+        </div>
+        <div class="field">
+          <label>내 기지 선택 <span class="dim">(기지마다 바위 지형이 조금씩 달라요)</span></label>
+          <div id="basePick" class="basePick"></div>
+        </div>
+      </div>
+      <div id="continueBox" class="continueBox hidden">
+        <button id="continueBtn" class="bigBtn alt">이어하기</button>
+        <button id="newRunBtn" class="bigBtn ghost">처음부터 새로 시작</button>
+      </div>
+      <button id="joinBtn" class="bigBtn">기지 입장</button>
+      <button id="lobbyRankBtn" class="helpLink">TOP 10 랭킹 보기</button>
+      <div class="lobbyInfo" id="lobbyInfo">
+        위쪽 진입로(흙길)로 적이 몰려옵니다. 라운드마다 주어지는 <b>시민(👤)</b>을 모아 — <b>🛒 유닛 선택</b>에서 유닛·건물을 <b>골라서</b> 입구(3칸 폭 보라 플랫폼 길목)와 안뜰에 배치하고, <b>⬆ 업그레이드</b>로 강화해 <b>최종 20라운드</b>까지 기지 본부(🏰 1000)를 지키세요!
+      </div>
+      <div class="lobbyHelp">
+        <p>· <b>입구 막기(길막)</b> — 기지 위쪽 3칸 폭 좁은 입구를 질럿·수정 파일런·벙커·울트라리스크 같은 단단한 유닛/건물로 막고, 뒤에서 마린·히드라·탱크·하이 템플러(스톰)·리버 같은 원거리 유닛이 쏩니다. 입구가 완전히 막히면 적은 줄을 서서 앞줄을 공격합니다.</p>
+        <p>· <b>골라서 고르는 유닛 22종</b> — Tier 1(처음부터): 마린·질럿·파이어뱃·히드라·벌쳐·수정 파일런 / Tier 2(Level 3 해금): 드라군·골리앗·하이 템플러·러커·리버·시즈 탱크·고스트·벙커 / Tier 3(Level 6 해금): 아콘·다크 템플러·울트라리스크·뮤탈리스크·가디언·사라 케리건·짐 레이너·배틀크루저.</p>
+        <p>· <b>시민은 저축됩니다</b> — 라운드를 돌파하면 시민이 지급되고(킬 보상도 조금씩 쌓임) 천천히 모아 강한 유닛·업그레이드에 투자하세요. 전사한 병력은 라운드를 돌파하면 복귀합니다.</p>
+        <p>· <b>조작</b> — PC: 유닛 좌클릭 선택(<b>좌드래그</b> 박스 선택) · <b>우클릭</b>으로 빈 칸 이동 · 적 우클릭 <b>일점사</b> · <b>Delete</b> 판매 · <b>Enter</b> 라운드 시작 · <b>1/2/3</b> 배속 · <b>휠</b> 확대/축소 · <b>방향키/WASD·드래그</b> 카메라 이동. 모바일: 유닛 탭 선택 → 빈 칸 탭 이동(또는 <b>드래그 앤 드롭</b>) · 상점 카드 탭 → 화면의 초록 칸 탭 배치 · 두 손가락 핀치 · 빈 바닥 드래그 = 카메라 이동 · <b>🔄 가로</b> 버튼.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 결과 ===================== -->
+<div id="resultOverlay" class="overlay hidden">
+  <div class="panel bigPanel">
+    <div id="resultTitle" class="logoTitle small">게임 종료</div>
+    <div id="resultSub" class="logoSub"></div>
+    <div id="resultStats" class="resultStats"></div>
+    <div id="resultRank" class="resultRank"></div>
+    <div class="waitBtns">
+      <button id="retryBtn" class="bigBtn">같은 라운드 재도전</button>
+      <button id="restartBtn" class="bigBtn alt">처음부터</button>
+      <button id="lobbyBtn" class="bigBtn ghost">로비로</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 도움말 ===================== -->
+<div id="helpOverlay" class="overlay hidden">
+  <div class="panel bigPanel">
+    <div class="logoTitle small">조작법 · 도움말</div>
+    <div class="helpGrid">
+      <div>
+        <h4>PC</h4>
+        <p><b>유닛 선택 → 배치</b> — 🛒 유닛 선택 탭에서 카드를 클릭해 고른 뒤, 기지 안의 <b>초록 칸</b>을 클릭해 배치 (초록 칸 = 입구·안뜰 보라 플랫폼, 총 339칸)</p>
+        <p><b>좌클릭</b> — 유닛 선택 · <b>좌드래그</b> — 박스 선택 · <b>우클릭</b> — 빈 칸으로 이동 / 적 <b>일점사</b> · <b>Delete</b> — 선택 유닛 판매(상점가 60%)</p>
+        <p><b>Enter</b> — 라운드 시작 · <b>1 / 2 / 3</b> — 배속 · <b>F</b> — 전체 선택 · <b>Esc</b> — 선택 해제 · <b>Q</b> — 유닛 선택 탭</p>
+        <p><b>휠</b> — 확대/축소 · <b>방향키 / WASD</b> · 빈 바닥 드래그 — 카메라 이동 · <b>미니맵 클릭</b> — 그쪽으로 카메라 점프</p>
+        <p>채팅 입력 중에는 단축키가 동작하지 않습니다.</p>
+      </div>
+      <div>
+        <h4>모바일 (가로 플레이)</h4>
+        <p>입장하면 자동으로 <b>가로 화면</b>으로 전환됩니다 (세로면 90도 회전) · 오른쪽 레일: 🛒 유닛 선택 / ⬆ 업그레이드 / 📊 정보</p>
+        <p>상점 카드 <b>탭</b> → 화면의 <b>초록 칸 탭</b>으로 배치 · 유닛 <b>탭</b> 선택 → 빈 칸 <b>탭</b> 이동 또는 선택 유닛을 <b>길게 끌어</b> 놓기(드래그 앤 드롭) · 적 탭 일점사</p>
+        <p>빈 바닥 <b>드래그</b> — 카메라 이동 · 두 손가락 <b>핀치</b> — 확대/축소 · 미니맵 탭 = 그쪽으로 점프 · <b>🔄 가로</b> 버튼 — 가로 고정/세로</p>
+        <p>상단 <b>💬</b> 버튼 — 실시간 채팅 · <b>🎵</b> BGM · <b>🔊</b> 음소거 · 닉네임 탭 = 관전</p>
+        <h4>팁</h4>
+        <p>· <b>입구 3칸(행 4~6, 열 14~16)을 완전히 막아야</b> 적이 멈춰 섭니다. 한 칸이라도 비면 적이 그 틈으로 흘러 들어와 본부로 향합니다.</p>
+        <p>· 파이어뱃·리버·아콘·하이 템플러 스톰은 좁은 입구에 몰린 물량을 쓸어담습니다. <b>스톰은 방어력을 무시</b>합니다.</p>
+        <p>· 방치하면 Round 3에 무너집니다 — 시민을 모아 <b>길막 + 업그레이드</b>를 꼬박꼬박 챙기세요.</p>
+      </div>
+    </div>
+    <button id="helpClose" class="bigBtn">닫기</button>
+  </div>
+</div>
+
+<script src="/static/js/view.js"></script>
+<script src="/static/js/audio.js"></script>
+<script src="/static/js/art.js"></script>
+<script src="/static/js/net.js"></script>
+<script src="/static/js/save.js"></script>
+<script src="/static/js/render.js"></script>
+<script src="/static/js/hud.js"></script>
+<script src="/static/js/main.js"></script>
+</body>
+</html>
