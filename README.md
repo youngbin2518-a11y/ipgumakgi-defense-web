@@ -3,7 +3,7 @@
 스타크래프트1 **우주 플랫폼(Space Platform) 타일셋** 감성의 「골라서 개인입구막기 / 개인 입구 방어하기(개언막)」 웹 게임.
 플레이어마다 **독립된 방어 기지**(2×3 = 6개 기지 중 하나)를 맡아, 위쪽 진입로(흙길)로 내려오는 적을 **좁은 입구(3칸 폭 보라 플랫폼 길목)** 에서 유닛·건물을 **골라서** 막고 **20 라운드**를 버텨낸다.
 
-- **라이브**: https://ipgumakgi-defense.onrender.com (Render Free · `srv-…`, 배포 후 DEPLOY.md 기록)
+- **라이브**: https://ipgumakgi-defense.onrender.com (Render Free · 서비스 `srv-dcjiug0m7kps73addfmg` · `/healthz` 200 · 라이브 `tests/test_ui.py` 통과, DEPLOY.md 기록)
 - **저장소**: https://github.com/youngbin2518-a11y/ipgumakgi-defense-web
 - **스택**: Flask + flask-sock(WebSocket `/ws` · 폴링 폴백 `/api/sync`) + 서버 권위 시뮬레이션(`sim.py`) + Canvas 클라이언트(`static/js/*`) + SQLite 랭킹(`ipgumakgi.db`)
 - **그래픽**: 리마스터(SCR) 고화질 유닛·건물 스프라이트(128×128 / 512×512 PNG) · 다프레임 시트 5종(zergling · goliath · darktemplar · ultralisk · torrasque) · 캔버스로 그린 우주 플랫폼 지형(절벽·흙길·보라 플랫폼·바위 언덕·본부) · Web Audio 스타1 감성 BGM/효과음
@@ -106,7 +106,7 @@ static/js/render.js    카메라(핀치/휠/팬/미니맵) · 지형/배치 하�
 static/js/hud.js       HUD·상점 카드 22·업그레이드 카드 6·선택 바·Level 패널·정보 탭·채팅·로비/결과/도움말
 static/js/main.js      상태 G·스냅샷 처리·이벤트(SFX/배너)·포인터/키보드 입력·미니맵 클릭·드래그 앤 드롭·박스 선택
 static/js/net.js       WebSocket→폴링 폴백 (범용) · view.js 모바일 가로/회전 · audio.js Web Audio BGM/SFX · save.js 세이브
-static/js/sprites_data.js  리마스터 스프라이트 31종을 data URL 로 담은 번들(GitHub 웹 업로드용 — art.js·hud.js 가 우선 사용)
+static/js/sprites_data.js  리마스터 스프라이트 34종을 data URL 로 담은 번들(GitHub 웹 업로드용 — art.js·hud.js 가 우선 사용)
 static/sprites/*.png   리마스터 스프라이트 34개(유닛 25 + 건물 4 + 다프레임 시트 5 — 원본 파일)
 tests/test_sim.py      서버 규칙 테스트 (9묶음: 지형/상점/길막/웨이브/업글/20라운드/세이브·실시간/밸런스/정적 계약)
 tests/test_ui.py       헤드리스 크롬 UI·조작·실시간·모바일 테스트 + 스크린샷(01~12)
