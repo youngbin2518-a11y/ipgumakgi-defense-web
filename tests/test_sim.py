@@ -5,11 +5,12 @@
 검증 항목
   - 원작 언덕 지형(32×24): 위·왼쪽 흙 언덕 · 중앙 바위 절벽 · 오른·아래 L자 보라 우주 플랫폼 ·
     3칸 폭 입구(열 26~28, 행 6~9) · 본부(코어 4×3, HP 1000) · 8방향 유량장(코어까지 거리)
-  - 상점 유닛 23종(메딕·하이 템플러 포함) · 즉시 소환(플랫폼 소환 지점) · 티어 해금 Level 1/3/6
+  - 상점 유닛 23종(메딕·하이 템플러 포함) · 직접 위치 배치(보라 플랫폼 좌표) · 티어 해금 Level 1/3/6
+  - 직접 배치 거부(바위·우주·본부·흙·겹침) · 건물(수정 파일런·벙커) 입구 직접 건설 · 좌표 생략 시 소환 지점 폴백
   - 자유 연속 좌표 이동(A* 경로) · 홀드(H) · 충돌 반경 길막(뭉치면 막고, 틈이 있으면 통과)
   - 하이 템플러 에너지(0~250) · 사이오닉 스톰(75) 직접 시전/자동 스톰 · 방어 무시 지속 피해
   - 메딕 지속 치료 · 라운드 타이머(시간 종료 버팀 = 돌파 / 전멸 = 조기 돌파) · 보상·복귀·승패
-  - 업그레이드 6종 · 판매 60% · 일점사 · 세이브 v2(연속 좌표) · 채팅/관전/랭킹 · 자동진행
+  - 업그레이드 6종 · 판매(정비 prep 100% 전액 환불 · 웨이브 중 60%) · 일점사 · 세이브 v2(연속 좌표) · 채팅/관전/랭킹 · 자동진행
   - 밸런스: 스마트 봇(소환→이동→홀드 길막 + 스톰/메딕) 20라운드 클리어, 방치(lazy) Round 4 패배
   - JS/HTML 정적 계약(요소 id · 유닛 키 일치 · 스프라이트 존재 · 세이브 키 ipg_save_v2)
 """
@@ -139,6 +140,81 @@ def t_shop():
     check(s.buy('archon') is None, "Level 6 에서 아콘 해금")
     s.citizens = 0
     check(s.buy('marine') is not None, "시민 부족 시 소환 거부")
+
+
+def t_place():
+    print("[2b] 직접 위치 배치(보라 플랫폼 좌표) · 건물 입구 건설 · 배치 거부")
+    s = sim.Session('t', '테스터', 1, 'tk', None)
+    s.started = True
+    s.citizens = 100
+    # 원하는 보라 플랫폼 좌표에 정확히 배치
+    check(s.buy('zealot', 27.5, 8.5) is None and abs(s.units[-1]['x'] - 27.5) < 1e-9 and abs(s.units[-1]['y'] - 8.5) < 1e-9,
+          "질럿을 원하는 좌표 (27.5, 8.5) 에 직접 배치 — 좌표 그대로")
+    check(s.citizens == 99, "직접 배치 시 시민 차감 (100→99)")
+    check(s.buy('marine', 24.5, 12.5) is None and abs(s.units[-1]['x'] - 24.5) < 1e-9 and abs(s.units[-1]['y'] - 12.5) < 1e-9,
+          "마린을 임의의 플랫폼 좌표 (24.5, 12.5) 에 직접 배치")
+    # 격침 거부 — 플랫폼(P) 밖 · 바위 · 우주 · 본부 · 흙 · 다른 유닛 겹침 · 낭떠러지 가장자리
+    n0, c0 = len(s.units), s.citizens
+    check(s.buy('marine', 14.5, 12.5) is not None, "바위 절벽 위 배치 거부")
+    check(s.buy('marine', 30.5, 5.0) is not None, "우주(열 30) 배치 거부")
+    check(s.buy('marine', 13.0, 20.0) is not None, "본부(코어) 위 배치 거부")
+    check(s.buy('marine', 5.5, 3.5) is not None, "흙 언덕(적 구역) 배치 거부")
+    check(s.buy('marine', 27.5, 8.5) is not None, "다른 유닛과 겹치는 위치 배치 거부")
+    check(s.buy('marine', 28.95, 8.5) is not None, "플랫폼 가장자리(우주에 걸침) 배치 거부")
+    check(len(s.units) == n0 and s.citizens == c0, "거부 시 유닛 수 · 시민 변동 없음")
+    # 좌표 생략 시 기존 소환 지점 폴백 유지
+    check(s.buy('marine') is None, "좌표 생략 buy → 기존 소환 지점 폴백")
+    fb = s.units[-1]
+    d = ((fb['x'] - sim.SUMMON[0]) ** 2 + (fb['y'] - sim.SUMMON[1]) ** 2) ** 0.5
+    check(d <= sim.SUMMON_R + 0.4, f"폴백 소환도 내 플랫폼 소환 지점 주변 (거리 {d:.2f})")
+    # 건물(수정 파일런 · 벙커)을 원하는 위치에 직접 건설
+    s.level = 3
+    s.citizens = 100
+    check(s.build('pylon', 26.5, 8.5) is None and abs(s.units[-1]['x'] - 26.5) < 1e-9,
+          "건물(수정 파일런)을 입구 (26.5, 8.5) 에 직접 건설 (build 별칭)")
+    py = s.units[-1]
+    check(s.move([py['id']], 24.0, 12.0) is not None, "직접 건설한 건물은 이동 불가 — 지정 위치 고정")
+    check(s.buy('bunker', 24.5, 14.5) is None and s.units[-1]['k'] == 'bunker', "벙커를 지정 위치 (24.5, 14.5) 에 건설")
+    check(s.buy('bunker', 24.5, 14.5) is not None, "이미 건물이 있는 자리에는 겹쳐 건설 거부")
+    # 입구를 건물 3개로 완전히 막으면 적이 통과하지 못한다 (순수 길막 기하 검증 — 건물 체력 고정)
+    s2 = sim.Session('t', '테스터', 1, 'tk', None)
+    s2.started = True
+    s2.citizens = 100
+    for x in (26.5, 27.5, 28.5):
+        check(s2.build('pylon', x, 8.5) is None, f"건물(수정 파일런) 입구 직접 건설 ({x}, 8.5)")
+    for u in s2.units:
+        u['hp'] = u['mhp'] = 99999
+    s2.begin_wave()
+    leaked = False
+    for _ in range(int(45 * 30)):
+        s2.tick(1 / 30)
+        if any(e['y'] > 11.0 for e in s2.enemies):
+            leaked = True
+            break
+        if s2.phase != 'wave':
+            break
+    check(not leaked, "건물 3개로 입구(3칸 폭)를 막으면 적이 안쪽으로 통과하지 못함")
+    # prep 100% 환불 · 웨이브 60%
+    s3 = sim.Session('t', '테스터', 1, 'tk', None)
+    s3.started = True
+    s3.level = 3
+    s3.citizens = 50
+    check(s3.phase == 'prep', "정비(prep) 단계에서 시작")
+    check(s3.buy('tank', 24.5, 12.5) is None and s3.citizens == 45, "탱크(5) 직접 배치 → 시민 50→45")
+    tk = s3.units[-1]
+    check(s3.sell(tk['id']) is None and s3.citizens == 50, "정비(prep) 중 판매 → 시민 100% 전액 환불 (탱크 5→5)")
+    check(s3.build('pylon', 25.5, 12.5) is None and s3.citizens == 48, "파일런(2) 건설 → 50→48")
+    pl = s3.units[-1]
+    check(s3.sell(pl['id']) is None and s3.citizens == 50, "정비 중 건물 판매 → 100% 환불 (파일런 2→2)")
+    check(s3.buy('marine', 26.5, 12.5) is None and s3.citizens == 49, "마린(1) 배치 → 50→49")
+    mr = s3.units[-1]
+    s3.phase = 'wave'
+    check(s3.sell(mr['id']) is None and s3.citizens == 50, "웨이브 중 판매 → 60% 환급 (마린 1→최소 1)")
+    s3.citizens = 50
+    s3.buy('tank', 24.5, 13.5)
+    tk2 = s3.units[-1]
+    check(s3.sell(tk2['id']) is None and s3.citizens == 48, "웨이브 중 탱크 판매 → 60% 환급 (5→3)")
+    check(s3.sell_rate() == 0.6 and sim.Session('x', 'x', 1, 'x', None).sell_rate() == 1.0, "sell_rate: prep 100% · wave 60%")
 
 
 def t_block():
@@ -404,13 +480,20 @@ def t_upgrade():
     check(s.upgrade('income') is None and s.citizens == c_before - sim.up_cost('income', 0), "업그레이드 비용 차감")
     s.citizens = 0
     check(s.upgrade('storm') is not None, "시민 부족 시 업그레이드 거부")
-    # 판매 60% 환급
+    # 판매 — 정비(prep) 중 100% 전액 환불 / 웨이브 중 60% 환급
     s.level = 3
     s.citizens = 10
     s.buy('tank')
     t = [u for u in s.units if u['k'] == 'tank'][0]
     c0 = s.citizens
-    check(s.sell(t['id']) is None and abs(s.citizens - (c0 + 3)) < 1e-9, "판매 → 상점가 60% 환급 (탱크 5→3)")
+    check(s.phase == 'prep', "정비(prep) 단계")
+    check(s.sell(t['id']) is None and abs(s.citizens - (c0 + 5)) < 1e-9, "정비(prep) 중 판매 → 시민 100% 전액 환불 (탱크 5→5)")
+    s.citizens = 10
+    s.buy('tank')
+    t = [u for u in s.units if u['k'] == 'tank'][0]
+    s.phase = 'wave'
+    c0 = s.citizens
+    check(s.sell(t['id']) is None and abs(s.citizens - (c0 + 3)) < 1e-9, "웨이브 진행 중 판매 → 상점가 60% 환급 (탱크 5→3)")
     # 일점사
     s.focus = 77
     check(s.focus == 77, "일점사 대상 지정")
@@ -476,6 +559,14 @@ def t_save():
     check(how == 'new' and a.base == 1 and a.started is False, "join → 새 세션(로비)")
     check(g.cmd(a, {'t': 'new', 'lv': 1}) is None and a.started, "cmd new → 게임 시작")
     check(g.cmd(a, {'t': 'buy', 'k': 'zealot'}) is None and len(a.units) == 1, "cmd buy (좌표 없이 즉시 소환)")
+    check(g.cmd(a, {'t': 'buy', 'k': 'marine', 'x': 24.5, 'y': 12.5}) is None and abs(a.units[-1]['x'] - 24.5) < 1e-9 and abs(a.units[-1]['y'] - 12.5) < 1e-9,
+          "cmd buy (x, y) → 원하는 좌표에 직접 배치")
+    check(g.cmd(a, {'t': 'buy', 'k': 'marine', 'x': 14.5, 'y': 12.5}) is not None, "cmd buy — 바위 위 좌표는 거부")
+    a.citizens = 20
+    a.level = 3
+    check(g.cmd(a, {'t': 'build', 'k': 'pylon', 'x': 23.5, 'y': 15.5}) is None and a.units[-1]['k'] == 'pylon' and abs(a.units[-1]['x'] - 23.5) < 1e-9,
+          "cmd build (x, y) → 건물 별칭도 원하는 좌표에 직접 건설")
+    a.citizens = 0
     uid = a.units[0]['id']
     check(g.cmd(a, {'t': 'move', 'ids': [uid], 'x': 27.5, 'y': 8.5}) is None and a.units[0]['path'], "cmd move (연속 좌표)")
     check(g.cmd(a, {'t': 'hold', 'ids': [uid], 'on': True}) is None and a.units[0]['hold'], "cmd hold")
@@ -554,7 +645,7 @@ def t_static():
     save = open(os.path.join(sd, 'js', 'save.js'), encoding='utf-8').read()
     for eid in ('game', 'minimap', 'shopGrid', 'upList', 'btnStart', 'lvPanel', 'lvList', 'timer', 'selBar',
                 'btnSell', 'btnRank', 'btnHelp', 'btnSound', 'btnBgm', 'btnChat', 'btnAuto', 'btnAutoStorm',
-                'btnHold', 'btnStorm', 'btnAll', 'actionBar', 'spd1', 'spd2', 'spd3',
+                'btnHold', 'btnStorm', 'btnAll', 'btnCancelPlace', 'actionBar', 'spd1', 'spd2', 'spd3',
                 'lobbyOverlay', 'joinBtn', 'continueBtn', 'newRunBtn', 'nickInput', 'basePick', 'resultOverlay',
                 'helpOverlay', 'chatPanel', 'chatList', 'chatInput', 'chatSend', 'onlineBox', 'rankBox', 'annBox',
                 'hudCit', 'hudKills', 'hudCore', 'hudUnits', 'hudLevel', 'lvNum',
@@ -595,6 +686,13 @@ def t_static():
     check("btnAutoStorm" in hud and "btnHold" in hud and "btnStorm" in hud, "HUD 자동 스톰·홀드·스톰 버튼 연결")
     check("drawStorm" in rend and "heal" in rend and "홀드" in rend, "렌더러 스톰 번개·치료 빔·홀드 표시")
     check("ART.isAllyWalkAt" in main and "doStormAt" in main and "holdToggle" in main, "main.js 자유 이동·스톰 시전·홀드")
+    # 직접 위치 배치(pendingBuild) · 배치 고스트 · 배치 취소 · prep 100% 환불 계약
+    check("pendingBuild" in main and "placeCheckAt" in main and "tryPlaceAt" in main and "cancelPendingBuild" in main, "main.js 배치 대기 모드·배치 판정·취소")
+    check("G.pendingBuild === k" in hud and "setCancelPlace" in hud and "btnCancelPlace" in hud, "hud.js 카드 강조·배치 취소 버튼")
+    check("G.pendingBuild" in rend and "placeCheckAt" in rend, "render.js 배치 가능 영역 강조·고스트/링 프리뷰")
+    check("p.ph === 'prep'" in hud and "100%" in hud and "60%" in hud, "hud.js 판매 버튼 prep 100% / 웨이브 60% 표시")
+    check("btnCancelPlace" in html and "배치 대기" in html, "index.html 배치 대기 안내·취소 버튼")
+    check("prep" in sim_src and "def sell_refund" in sim_src and "placeable_tile" in sim_src, "sim.py prep 100% 환불·플랫폼 배치 판정")
     check("보라 칸" not in html and "초록 칸" not in html, "격자 배치(초록 칸) 안내 제거 → 자유 소환 안내")
     check("ipg_smoke" not in html, "html 정상")
     for r in ('"/healthz"', '"/api/state"', '"/api/sync"', '"/ws"', '"/api/leaderboard"'):
@@ -602,7 +700,7 @@ def t_static():
 
 
 def main():
-    for fn in (t_map, t_shop, t_block, t_storm_medic, t_wave_timer, t_upgrade, t_waves, t_save, t_balance, t_static):
+    for fn in (t_map, t_shop, t_place, t_block, t_storm_medic, t_wave_timer, t_upgrade, t_waves, t_save, t_balance, t_static):
         fn()
     print()
     if FAILS:

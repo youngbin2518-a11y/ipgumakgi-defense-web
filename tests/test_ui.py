@@ -3,15 +3,17 @@
   IPG_DEBUG=1 PORT=8010 python3 app.py &
   python3 tests/test_ui.py [base_url]
 
-검증 항목 (원작 언덕 지형 · 자유 RTS 컨트롤 + 타이머 생존 개편)
-  - 로비(새 규칙 안내) → 입장 · 상단 HUD · 카운트다운 타이머 · 미니맵 · 23종 상점 카드
-  - 상점 카드 클릭 = 즉시 소환(내 플랫폼 소환 지점) · 시민 차감 · 잠금 카드(Tier2/3)
+검증 항목 (원작 언덕 지형 · 자유 RTS 컨트롤 + 직접 위치 배치 + 타이머 생존 개편)
+  - 로비(새 규역 안내) → 입장 · 상단 HUD · 카운트다운 타이머 · 미니맵 · 23종 상점 카드
+  - 상점 카드 클릭 → 배치 대기(pendingBuild · 카드 강조 · 취소 버튼) → 보라색 플랫폼 클릭/탭으로 그 좌표에 직접 소환
+  - 플랫폼 밖(바위·흙)·다른 유닛과 겹치는 위치 → 거부 토스트 · 대기 모드 유지 · Esc/재클릭/취소 버튼 해제
+  - 건물(수정 파일런·벙커)도 고른 위치에 직접 건설 · 시민 차감 · 잠금 카드(Tier2/3)
   - 전체 선택(F) → 우클릭 이동(언덕 입구) → 홀드(H) · 드래그 박스 선택 · 클릭 선택
   - ▶ ROUND 시작 → 적이 흙 언덕에서 절벽을 끼고 내려와 입구에서 길막 교전 → 3x → 돌파
   - 적 우클릭 일점사 · 스톰 버튼/단축키(T)+바닥 클릭 직접 시전 · 자동 스톰 토글 · 메딕 소환
-  - 판매 · 업그레이드 · 자동진행 · 도움말 · 정보 탭(TOP10/접속자) · 채팅
+  - 정비(prep) 중 판매 = 시민 100% 전액 환불 (버튼 수치 정확)· 웨이브 중 60% · 업그레이드 · 자동진행 · 도움말 · 정보 탭(TOP10/접속자) · 채팅
   - 세이브(ipg_save_v2, 연속 좌표) → 새로고침 → 이어하기 · 친구 접속 · 관전
-  - 모바일 가로 844×390: 가로 UI · 카드 탭 소환 · 유닛 탭 선택 · 빈 바닥 탭 이동 · 홀드 · 시작
+  - 모바일 가로 844×390: 가로 UI · 카드 탭 → 배치 대기 → 플랫폼 탭 직접 배치 · 유닛 탭 선택 · 빈 바닥 탭 이동 · 홀드 · 판매 100%/60% · 시작
   - JS 오류 0 · 스크린샷 생성
 """
 import os
@@ -74,6 +76,14 @@ def right_click_world(page, wx, wy):
     return p
 
 
+def place_card(page, k, wx, wy, wait=320):
+    """상점 카드 클릭 → 배치 대기 → 보라 플랫폼 좌표 클릭으로 직접 배치"""
+    page.click(f'.card[data-k="{k}"]')
+    page.wait_for_timeout(180)
+    click_world(page, wx, wy)
+    page.wait_for_timeout(wait)
+
+
 def st(page):
     return page.evaluate("""() => ({
         ph: G.ph, base: G.base, n: G.p && G.p.n, lv: G.p && G.p.lv, pph: G.p && G.p.ph, ci: G.p && G.p.ci,
@@ -85,6 +95,10 @@ def st(page):
         q: G.p ? G.p.q : 0, wk: G.p ? G.p.wk : 0, wt: G.p ? G.p.wt : 0, foc: G.p ? G.p.foc : 0,
         stm: G.p ? G.p.stm.length : 0,
         sel: G.sel.slice(), stormMode: G.stormMode, tab: G.tab, watch: G.watch,
+        pending: G.pendingBuild || null,
+        cardSel: [...document.querySelectorAll('#shopGrid .card.sel')].map(c => c.dataset.k),
+        cancelPlace: !document.getElementById('btnCancelPlace').classList.contains('hidden'),
+        placeDeny: G.placeDeny || 0,
         hasSpec: !!(G.spec && G.spec.p),
         lay: !!(ART.grid && ART.grid()), sprites: ART.ready(), z: Renderer.state(), view: View.state(),
         shopCards: document.querySelectorAll('#shopGrid .card').length,
@@ -103,6 +117,7 @@ def st(page):
                holdOn: document.getElementById('btnHold').classList.contains('on'),
                stormOn: document.getElementById('btnStorm').classList.contains('on'),
                hint: document.getElementById('hintBar').classList.contains('show') ? document.getElementById('hintBar').textContent : '',
+               btnSell: document.getElementById('btnSell').textContent, btnSellTitle: document.getElementById('btnSell').title,
                selBar: document.getElementById('selBar').classList.contains('hidden') ? '' : document.getElementById('selBar').innerText.replace(/\\n/g, ' ') },
     })""")
 
@@ -137,8 +152,8 @@ def main():
         for kw in ("원작 언덕 지형", "흙 언덕", "바위 절벽", "보라 우주 플랫폼", "자유 RTS 컨트롤", "스톰", "메딕", "타이머 생존", "20 ROUND", "TOP10"):
             check(kw in sub, f"로비 부제 '{kw}'")
         help_txt = page.inner_text(".lobbyHelp")
-        for kw in ("자유 RTS 컨트롤", "소환 지점", "홀드(H)", "충돌 반경", "사이오닉 스톰(75)", "자동 스톰", "메딕", "유닛 23종",
-                   "타이머 생존", "시민이 지급", "일점사", "T** + 바닥" if False else "바닥 클릭"):
+        for kw in ("자유 RTS 컨트롤", "배치 대기", "보라색 플랫폼", "100%", "홀드(H)", "충돌 반경", "사이오닉 스톰(75)", "자동 스톰", "메딕", "유닛 23종",
+                   "타이머 생존", "시민이 지급", "일점사", "바닥 클릭"):
             check(kw in help_txt, f"로비 도움말 '{kw}'")
         check(page.evaluate("() => document.querySelectorAll('#basePick button').length") == 6, "기지 선택 6개")
         check(page.evaluate("() => document.getElementById('minimap').width") == 256, "미니맵 캔버스 256")
@@ -158,30 +173,85 @@ def main():
         check(s["lim"] == 40 and s["as"] == 1 and s["hud"]["autoStormOn"], "제한 시간 40초 · 자동 스톰 기본 ON")
         check("내 기지" in s["hud"]["lvPanel"] and "Lv 1" in s["hud"]["lvPanel"], "Level 패널")
         check(abs(s["sx"] - 25.0) < 0.01 and abs(s["sy"] - 12.0) < 0.01, "소환 지점 = 내 플랫폼 (25, 12)")
-        check(s["hud"]["hint"] != "" and "소환" in s["hud"]["hint"], "하단 힌트 표시")
+        check(s["hud"]["hint"] != "" and "배치" in s["hud"]["hint"], "하단 힌트 표시 (직접 배치 안내)")
         # 60fps 측정 (rAF 간격)
         fps = page.evaluate("""() => new Promise(res => { let n=0, t0=performance.now(); function f(t){ n++; if (t - t0 < 800) requestAnimationFrame(f); else res(n/((t-t0)/1000)); } requestAnimationFrame(f); })""")
         check(fps > 40, f"렌더 루프 {fps:.1f} fps (헤드리스)")
         shot(page, "02_desktop_prep")
 
-        print("3) 🛒 상점 카드 클릭 = 즉시 소환 (격자 배치 없음)")
-        for _ in range(3):
-            page.click('.card[data-k="zealot"]')
-            page.wait_for_timeout(220)
-        for _ in range(2):
-            page.click('.card[data-k="marine"]')
-            page.wait_for_timeout(220)
+        print("3) 🛒 상점 카드 클릭 → 배치 대기(pendingBuild) → 보라 플랫폼 클릭으로 직접 배치")
+        # 카드 클릭만으로는 소환되지 않고 배치 대기 모드 진입 (카드 강조 + 안내 문구 + 취소 버튼)
+        page.click('.card[data-k="zealot"]')
+        page.wait_for_timeout(320)
+        s = st(page)
+        check(len(s["un"]) == 0 and s["ci"] == 5, "카드 클릭 → 즉시 소환 안 됨 (유닛 0 · 시민 5 유지)")
+        check(s["pending"] == "zealot" and s["cardSel"] == ["zealot"], f"배치 대기 pendingBuild=zealot · 카드 강조 ({s['cardSel']})")
+        check(s["cancelPlace"], "배치 취소 버튼 표시")
+        check("배치 대기" in s["hud"]["hint"] and "플랫폼" in s["hud"]["hint"] and "질럿" in s["hud"]["hint"], f"배치 대기 안내 문구: {s['hud']['hint'][:40]}")
+        # 플랫폼 밖(바위 절벽·흙 언덕) 클릭 → 거부 토스트 · 유닛 수 유지 · 대기 모드 유지
+        click_world(page, 14.5, 12.5)
+        page.wait_for_timeout(350)
+        s = st(page)
+        check(len(s["un"]) == 0 and any("플랫폼" in t for t in s["toast"]), f"바위 위 클릭 → 거부 토스트 ({s['toast'][-1:]})")
+        check(s["pending"] == "zealot" and s["placeDeny"] > 0, "거부 후에도 배치 대기 유지 · 배치 가능 영역 거부 표시")
+        click_world(page, 5.5, 3.5)
+        page.wait_for_timeout(320)
+        s = st(page)
+        check(len(s["un"]) == 0 and any("플랫폼" in t for t in s["toast"]), "흙 언덕 클릭 → 거부 토스트")
+        # 해제 방법 3가지 — 같은 카드 재클릭 · Esc · 취소 버튼
+        page.click('.card[data-k="zealot"]')
+        page.wait_for_timeout(250)
+        s = st(page)
+        check(s["pending"] is None and not s["cancelPlace"] and s["cardSel"] == [] and len(s["un"]) == 0, "같은 카드 재클릭 → 배치 대기 해제")
+        page.click('.card[data-k="zealot"]')
+        page.wait_for_timeout(220)
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(220)
+        s = st(page)
+        check(s["pending"] is None and not s["cancelPlace"] and len(s["un"]) == 0, "Esc → 배치 대기 해제")
+        page.click('.card[data-k="zealot"]')
+        page.wait_for_timeout(220)
+        page.click("#btnCancelPlace")
+        page.wait_for_timeout(220)
+        s = st(page)
+        check(s["pending"] is None and not s["cancelPlace"] and len(s["un"]) == 0, "취소 버튼 → 배치 대기 해제")
+        # PC 고스트/링 프리뷰 — 배치 대기 중 커서를 플랫폼 위로 올리면 고스트 미리보기
+        page.click('.card[data-k="zealot"]')
+        page.wait_for_timeout(200)
+        hp = world_pt(page, 26.0, 12.0)
+        page.mouse.move(hp["x"], hp["y"])
+        page.wait_for_timeout(300)
+        hv = page.evaluate("() => ({ hover: G.hover && {x: G.hover.tx, y: G.hover.ty}, ok: IPG.placeCheckAt('zealot', 26.0, 12.0).ok, bad: IPG.placeCheckAt('zealot', 14.5, 12.5).ok, pending: G.pendingBuild })")
+        check(hv["pending"] == "zealot" and hv["hover"] and abs(hv["hover"]["x"] - 26.0) < 0.3, f"고스트 프리뷰가 커서를 따라감 (hover {hv['hover']})")
+        check(hv["ok"] and not hv["bad"], "배치 판정: 플랫폼 좌표 가능 · 바위 좌표 불가")
+        shot(page, "03_desktop_pending_ghost")
+        # 보라 플랫폼 위 원하는 좌표 클릭 → 그 자리에 직접 배치
+        click_world(page, 26.0, 12.0)
+        page.wait_for_timeout(380)
+        s = st(page)
+        z0 = s["un"][0] if s["un"] else None
+        check(len(s["un"]) == 1 and z0 and z0["k"] == "zealot" and abs(z0["x"] - 26.0) < 0.15 and abs(z0["y"] - 12.0) < 0.15,
+              f"보라 플랫폼 클릭 → 그 좌표에 직접 배치 ({z0 and (z0['x'], z0['y'])})")
+        check(s["pending"] is None and not s["cancelPlace"] and s["cardSel"] == [], "배치 후 배치 대기 해제")
+        check(s["ci"] == 4, "시민 5→4 차감")
+        # 나머지 4기 — 각기 다른 플랫폼 좌표에 직접 배치
+        spots = [("zealot", 24.0, 12.0), ("zealot", 25.0, 13.5), ("marine", 25.0, 12.0), ("marine", 26.0, 13.5)]
+        for (k, wx, wy) in spots:
+            place_card(page, k, wx, wy)
         page.wait_for_timeout(300)
         s = st(page)
         keys = [u["k"] for u in s["un"]]
-        check(keys == ["zealot", "zealot", "zealot", "marine", "marine"], f"카드 클릭 5회 → 즉시 소환 {keys}")
+        check(keys == ["zealot", "zealot", "zealot", "marine", "marine"], f"카드→좌표 배치 5회 → 유닛 {keys}")
         check(s["ci"] == 0, "시민 5 → 0")
-        check(all(((u["x"] - 25.0) ** 2 + (u["y"] - 12.0) ** 2) ** 0.5 < 2.8 for u in s["un"]), "모두 내 플랫폼 소환 지점 주변에 등장")
-        # 잠긴 카드 클릭 → 거부 토스트 (유닛 수 유지)
+        want = [(26.0, 12.0), (24.0, 12.0), (25.0, 13.5), (25.0, 12.0), (26.0, 13.5)]
+        check(all(abs(u["x"] - w[0]) < 0.15 and abs(u["y"] - w[1]) < 0.15 for u, w in zip(s["un"], want)), "5기 모두 클릭한 좌표 그대로에 배치")
+        shot(page, "03_desktop_placed")
+        # 잠긴 카드 클릭 → 거부 토스트 (유닛 수 유지 · 배치 대기 진입 안 함)
         page.click('.card[data-k="tank"]')
         page.wait_for_timeout(350)
         s = st(page)
         check(len(s["un"]) == 5 and any("해금" in t for t in s["toast"]), "잠금 카드(Tier2) 클릭 → 거부 토스트")
+        check(s["pending"] is None, "잠금 카드는 배치 대기로 들어가지 않음")
 
         print("4) 선택(F) → 우클릭 이동(입구) → 홀드(H)")
         page.keyboard.press("f")
@@ -195,6 +265,20 @@ def main():
         moved = [u for u in s["un"] if 25.5 < u["x"] < 29.0 and 7.0 < u["y"] < 11.5]
         check(len(moved) >= 4, f"우클릭 이동 → 유닛이 언덕 입구(열 26~28, 행 7~11)로 이동 ({len(moved)}/5)")
         check(any(u["k"] == "zealot" and abs(u["y"] - 8.6) < 1.3 for u in s["un"]), "질럿이 입구 길목에 도달")
+        # 정확한 입구 3칸 진형으로 개별 이동 (질럿 3기 전열 · 마린 2기 후열) → 전멸 길막 검증을 결정적으로
+        zs = [u for u in s["un"] if u["k"] == "zealot"]
+        ms = [u for u in s["un"] if u["k"] == "marine"]
+        for u, (x, y) in zip(zs, [(26.42, 8.5), (27.5, 8.5), (28.58, 8.5)]):
+            page.evaluate("([id, x, y]) => Net.send({t:'move', ids:[id], x, y})", [u["id"], x, y])
+        for u, (x, y) in zip(ms, [(26.6, 10.35), (27.6, 10.35)]):
+            page.evaluate("([id, x, y]) => Net.send({t:'move', ids:[id], x, y})", [u["id"], x, y])
+        page.wait_for_timeout(2600)
+        s = st(page)
+        zs2 = [u for u in s["un"] if u["k"] == "zealot"]
+        ms2 = [u for u in s["un"] if u["k"] == "marine"]
+        check(all(abs(u["x"] - x) < 0.25 and abs(u["y"] - y) < 0.25 for u, (x, y) in zip(zs2, [(26.42, 8.5), (27.5, 8.5), (28.58, 8.5)])),
+              f"질럿 3기가 입구 3칸에 정확히 진형 구성 ({[(u['x'], u['y']) for u in zs2]})")
+        check(all(abs(u["y"] - 10.35) < 0.3 for u in ms2), f"마린 2기가 후열 ({[(u['x'], u['y']) for u in ms2]})")
         page.keyboard.press("h")
         page.wait_for_timeout(350)
         s = st(page)
@@ -306,31 +390,52 @@ def main():
             page.wait_for_timeout(400)
             s = st(page)
             check(s["lv"] == 3, "디버그 Level 3 → Tier2 해금")
-            page.click('.card[data-k="medic"]')
-            page.wait_for_timeout(350)
-            page.click('.card[data-k="hightemplar"]')
-            page.wait_for_timeout(450)
+            place_card(page, "medic", 23.5, 15.5, wait=420)
+            place_card(page, "hightemplar", 27.0, 12.5, wait=450)
             s = st(page)
             ht = next((u for u in s["un"] if u["k"] == "hightemplar"), None)
             med = next((u for u in s["un"] if u["k"] == "medic"), None)
-            check(med is not None, "메딕 소환 (치료 지원)")
-            check(ht is not None and 75 <= ht["en"] <= 90 and ht["men"] == 250, f"하이 템플러 소환 (에너지 {ht and ht['en']}/250 — 시작 75 + 자연 회복)")
+            check(med is not None and abs(med["x"] - 23.5) < 0.15 and abs(med["y"] - 15.5) < 0.15, f"메딕을 고른 위치에 직접 배치 · 치료 지원 ({med and (med['x'], med['y'])})")
+            check(ht is not None and abs(ht["x"] - 27.0) < 0.15 and abs(ht["y"] - 12.5) < 0.15 and 75 <= ht["en"] <= 90 and ht["men"] == 250, f"하이 템플러를 고른 위치에 직접 배치 (에너지 {ht and ht['en']}/250 — 시작 75 + 자연 회복)")
+            # 건물(수정 파일런 · 벙커)을 원하는 위치에 직접 건설
+            place_card(page, "pylon", 23.5, 14.0, wait=420)
+            s = st(page)
+            pyl = next((u for u in s["un"] if u["k"] == "pylon"), None)
+            check(pyl is not None and abs(pyl["x"] - 23.5) < 0.15 and abs(pyl["y"] - 14.0) < 0.15, f"수정 파일런을 고른 위치 (23.5, 14.0) 에 직접 건설 ({pyl and (pyl['x'], pyl['y'])})")
+            place_card(page, "bunker", 27.0, 14.5, wait=420)
+            s = st(page)
+            bnk = next((u for u in s["un"] if u["k"] == "bunker"), None)
+            check(bnk is not None and abs(bnk["x"] - 27.0) < 0.15 and abs(bnk["y"] - 14.5) < 0.15, f"벙커를 고른 위치 (27.0, 14.5) 에 직접 건설 ({bnk and (bnk['x'], bnk['y'])})")
+            # 다른 유닛·건물과 겹치는 위치 → 거부 토스트 · 대기 유지
+            n_before = len(s["un"])
+            page.click('.card[data-k="marine"]')
+            page.wait_for_timeout(200)
+            click_world(page, 23.5, 14.0)
+            page.wait_for_timeout(350)
+            s = st(page)
+            check(len(s["un"]) == n_before and any("겹치는" in t for t in s["toast"]), f"다른 유닛·건물과 겹치는 위치 → 거부 토스트 ({s['toast'][-1:]})")
+            check(s["pending"] == "marine", "겹침 거부 후 배치 대기 유지")
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(200)
+            check(st(page)["pending"] is None, "Esc → 배치 대기 해제")
             # 자동 스톰 토글 끄기
             page.click("#btnAutoStorm")
             page.wait_for_timeout(350)
             check(st(page)["as"] == 0 and "OFF" in st(page)["hud"]["autoStorm"], "자동 스톰 토글 OFF")
             # 하이 템플러 선택 → T → 스톰 조준 모드 → 바닥 클릭 시전
+            en_before = next(u for u in st(page)["un"] if u["id"] == ht["id"])["en"]
             page.evaluate("(id) => IPG.select([id])", ht["id"])
             page.wait_for_timeout(200)
             page.keyboard.press("t")
             page.wait_for_timeout(250)
             s = st(page)
             check(s["stormMode"] and s["hud"]["stormOn"] and "스톰" in s["hud"]["hint"], "T → 스톰 시전 모드 · 힌트 · 버튼 ON")
+            en_pre = next(u for u in s["un"] if u["id"] == ht["id"])["en"]
             click_world(page, 27.5, 8.6)
             page.wait_for_timeout(450)
             s = st(page)
             ht2 = next(u for u in s["un"] if u["id"] == ht["id"])
-            check(not s["stormMode"] and ht2["en"] < 30, f"바닥 클릭 → 스톰 시전 · 75 에너지 차감 ({ht['en']} → {ht2['en']})")
+            check(not s["stormMode"] and ht2["en"] < en_pre - 65, f"바닥 클릭 → 스톰 시전 · 75 에너지 차감 ({en_pre} → {ht2['en']})")
             shot(page, "08_desktop_storm_cast")
             page.click("#btnAutoStorm")
             page.wait_for_timeout(300)
@@ -346,22 +451,26 @@ def main():
             page.click("#btnAutoStorm")
             page.wait_for_timeout(300)
 
-        print("8) 판매 · 자동진행 · 정보 탭 · 도움말 · 채팅")
+        print("8) 판매(정비 prep 100% 전액 환불) · 자동진행 · 정보 탭 · 도움말 · 채팅")
         page.keyboard.press("Escape")
         page.wait_for_timeout(150)
-        # 한 기 선택 후 판매
+        # 한 기 선택 후 판매 — 정비(prep) 시간에는 시민 100% 전액 환불
         page.keyboard.press("f")
         page.wait_for_timeout(250)
         s = st(page)
         n0 = len(s["un"]); ci0 = s["ci"]
+        check(s["pph"] == "prep", "라운드 돌파 후 정비(prep) 단계")
         sold = s["un"][0]
+        cost = page.evaluate("k => ART.ALLY[k].cost", sold["k"])
         page.evaluate("(id) => IPG.select([id])", sold["id"])
-        page.wait_for_timeout(200)
+        page.wait_for_timeout(300)
+        s_sel = st(page)
+        check(("+" + str(cost)) in s_sel["hud"]["btnSell"] and "100%" in s_sel["hud"]["btnSellTitle"], f"정비 중 판매 버튼 수치 = 100% 환불액 '{s_sel['hud']['btnSell']}' (원가 {cost})")
         page.click("#btnSell")
         page.wait_for_timeout(450)
         s = st(page)
         check(len(s["un"]) == n0 - 1, f"판매 → 유닛 {n0}→{len(s['un'])}기")
-        check(s["ci"] > ci0, f"판매 환급 시민 +{s['ci'] - ci0}")
+        check(s["ci"] == ci0 + cost, f"정비 중 판매 → 시민 100% 전액 환불 (+{s['ci'] - ci0} / 원가 {cost})")
         page.keyboard.press("Escape")
         page.click('.stab[data-tab="info"]')
         page.wait_for_timeout(400)
@@ -372,7 +481,7 @@ def main():
         page.wait_for_timeout(250)
         help2 = page.inner_text("#helpOverlay")
         check(page.evaluate("() => !document.getElementById('helpOverlay').classList.contains('hidden')"), "도움말 오버레이 열림")
-        for kw in ("자유 RTS 컨트롤", "홀드", "사이오닉 스톰", "소환 지점", "모바일"):
+        for kw in ("자유 RTS 컨트롤", "홀드", "사이오닉 스톰", "배치 대기", "보라색 플랫폼", "100%", "모바일"):
             check(kw in help2, f"도움말 '{kw}'")
         shot(page, "09_desktop_help")
         page.click("#helpClose")
@@ -466,12 +575,30 @@ def main():
             check(mp.evaluate("(id) => { const r=document.getElementById(id).getBoundingClientRect(); return r.width>0 && r.right <= window.innerWidth+1 && r.bottom <= window.innerHeight+1 && r.left>=0; }", bid),
                   f"모바일 액션 버튼 #{bid} 화면 안에 표시")
         shot(mp, "12_mobile_prep")
-        # 카드 탭 → 즉시 소환
+        # 카드 탭 → 배치 대기(즉시 소환 안 됨) → 보라 플랫폼 탭 → 그 위치에 직접 배치
         mp.evaluate("() => document.querySelector('.card[data-k=\"zealot\"]').scrollIntoView()")
         mp.tap('.card[data-k="zealot"]')
         mp.wait_for_timeout(350)
         s = st(mp)
-        check(len(s["un"]) == 1 and s["un"][0]["k"] == "zealot" and s["ci"] == 4, "모바일 카드 탭 → 즉시 소환 (시민 4)")
+        check(len(s["un"]) == 0 and s["ci"] == 5 and s["pending"] == "zealot" and s["cardSel"] == ["zealot"] and s["cancelPlace"],
+              f"모바일 카드 탭 → 배치 대기 (즉시 소환 안 됨 · 카드 강조 · 취소 버튼) pending={s['pending']}")
+        check("배치 대기" in s["hud"]["hint"], "모바일 배치 대기 안내 문구")
+        pm = world_pt(mp, 25.0, 13.0)
+        mp.touchscreen.tap(pm["x"], pm["y"])
+        mp.wait_for_timeout(420)
+        s = st(mp)
+        check(len(s["un"]) == 1 and s["un"][0]["k"] == "zealot" and abs(s["un"][0]["x"] - 25.0) < 0.2 and abs(s["un"][0]["y"] - 13.0) < 0.2 and s["ci"] == 4,
+              f"모바일 보라 플랫폼 탭 → 그 위치에 직접 배치 ({s['un'] and (s['un'][0]['x'], s['un'][0]['y'])}) · 시민 4")
+        check(s["pending"] is None and not s["cancelPlace"], "모바일 배치 후 배치 대기 해제")
+        # 모바일에서도 같은 카드 재탭으로 배치 대기 해제
+        mp.evaluate("() => document.querySelector('.card[data-k=\"firebat\"]').scrollIntoView()")
+        mp.tap('.card[data-k="firebat"]')
+        mp.wait_for_timeout(300)
+        check(st(mp)["pending"] == "firebat", "모바일 파이어뱃 카드 탭 → 배치 대기")
+        mp.tap('.card[data-k="firebat"]')
+        mp.wait_for_timeout(300)
+        s = st(mp)
+        check(s["pending"] is None and len(s["un"]) == 1 and s["ci"] == 4, "모바일 같은 카드 재탭 → 배치 대기 해제 (유닛·시민 유지)")
         # 유닛 탭 선택 → 빈 바닥 탭 이동
         u0 = s["un"][0]
         p0 = world_pt(mp, u0["x"], u0["y"])
@@ -497,10 +624,35 @@ def main():
         mp.tap("#btnAll")
         mp.wait_for_timeout(250)
         check(len(st(mp)["sel"]) == 1, "모바일 전체 선택 버튼")
+        # 모바일에서 건물/유닛을 고른 위치에 직접 배치 후 — 정비(prep) 판매 100% · 웨이브 중 60% 검증
+        mp.evaluate("() => document.querySelector('.card[data-k=\"firebat\"]').scrollIntoView()")
+        mp.tap('.card[data-k="firebat"]')
+        mp.wait_for_timeout(250)
+        pf = world_pt(mp, 24.5, 12.0)
+        mp.touchscreen.tap(pf["x"], pf["y"])
+        mp.wait_for_timeout(420)
+        s = st(mp)
+        fb = next((u for u in s["un"] if u["k"] == "firebat"), None)
+        check(fb is not None and abs(fb["x"] - 24.5) < 0.2 and abs(fb["y"] - 12.0) < 0.2 and s["ci"] == 2,
+              f"모바일 파이어뱃을 고른 위치 (24.5, 12.0) 에 직접 배치 ({fb and (fb['x'], fb['y'])}) · 시민 2")
+        mp.evaluate("(id) => IPG.select([id])", fb["id"])
+        mp.wait_for_timeout(320)
+        s = st(mp)
+        check(s["pph"] == "prep" and "+2" in s["hud"]["btnSell"] and "100%" in s["hud"]["btnSellTitle"],
+              f"모바일 정비 중 판매 버튼 100% 환불액 '{s['hud']['btnSell']}'")
         # 시작 버튼 탭 → 웨이브
         mp.tap("#btnStart")
         mp.wait_for_timeout(700)
         check(st(mp)["pph"] == "wave", "모바일 ROUND 1 시작")
+        mp.wait_for_timeout(320)
+        s = st(mp)
+        check("60%" in s["hud"]["btnSellTitle"] and "+1" in s["hud"]["btnSell"],
+              f"모바일 웨이브 중 판매 버튼 60% 환급액 '{s['hud']['btnSell']}'")
+        ci_before = s["ci"]
+        mp.tap("#btnSell")
+        mp.wait_for_timeout(420)
+        s = st(mp)
+        check(not any(u["k"] == "firebat" for u in s["un"]) and s["ci"] == ci_before + 1, f"모바일 웨이브 중 판매 → 60% 환급 (+{s['ci'] - ci_before})")
         mp.tap("#spd2")
         mp.wait_for_timeout(2500)
         shot(mp, "13_mobile_wave")
