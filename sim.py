@@ -8,8 +8,12 @@
   · 오른쪽·아래 = 바위 절벽을 감싸는 L자형 보라색 우주 플랫폼 입구/방어선(바깥은 우주)
       · 플랫폼 위쪽 끝(열 26~28, 행 6~9)이 3칸 폭 '입구' — 여기가 승부처
       · 플랫폼 왼쪽 끝(열 12~15, 행 19~21)에 아군 본부(코어, HP 1000)
-  · 유닛은 격자에 고정되지 않고 자유 좌표로 이동한다. 상점 카드를 누르면 시민을 내고
-    내 플랫폼 소환 지점에 즉시 소환되어, 드래그/우클릭 이동·홀드(H)로 몸으로 입구를 막는다.
+  · 유닛은 격자에 고정되지 않고 자유 좌표로 이동한다. 상점 카드를 누르면 배치 대기 모드가 되어
+    원하는 보라색 플랫폼 좌표를 클릭/탭하면 시민을 내고 그 자리에 직접 소환된다
+    (buy/build 명령에 (key, x, y) 좌표를 싣는다 — 좌표가 없으면 기존 소환 지점 폴백).
+    건물(수정 파일런·벙커)도 같은 방식으로 원하는 위치에 고정 건설한다.
+    드래그/우클릭 이동·홀드(H)로 몸으로 입구를 막는다.
+  · 판매는 정비(prep) 시간에는 시민 100% 전액 환불, 웨이브 진행 중에는 상점가 60% 환급.
   · 하이 템플러는 에너지(0~250)로 사이오닉 스톰(75)을 직접(T+바닥) 또는 자동으로 시전,
     메딕은 사거리 내 부상한 아군을 지속 치료한다.
   · 각 라운드는 제한 시간(타이머)이 있고, 시간 종료까지 버텨내거나 적을 전멸시키면 돌파.
@@ -100,6 +104,12 @@ def placeable(layout, x, y):
     return ally_walkable(layout, x, y)
 
 
+def placeable_tile(layout, x, y):
+    """직접 배치 가능 구역 — 보라 우주 플랫폼('P') 타일 위인지."""
+    tx, ty = int(math.floor(x)), int(math.floor(y))
+    return 0 <= tx < BW and 0 <= ty < BH and layout[ty][tx] == 'P'
+
+
 DIRS8 = [(1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0),
          (1, 1, 1.4142), (1, -1, 1.4142), (-1, 1, 1.4142), (-1, -1, 1.4142)]
 
@@ -163,7 +173,7 @@ ALLY_DEFS = {
     'vulture':   dict(name='벌쳐', cost=2, tier=1, hp=55, sh=0, dmg=15, cd=0.6, rng=5.0, kind='single', vis='bullet', spr='vulture', sc=1.05, spd=3.0, rad=0.36,
                       desc='기동력 좋은 경차량 사격'),
     'pylon':     dict(name='수정 파일런', cost=2, tier=1, hp=280, sh=0, dmg=0, cd=1.0, rng=0, kind='wall', vis='', spr='bld_pylon', sc=2.3, spd=0.0, rad=0.46, bld=True,
-                      desc='공격 없음 · 단단한 길막 건물 (소환 지점에 고정)'),
+                      desc='공격 없음 · 단단한 길막 건물 (지정 위치에 고정)'),
     # ---- Tier 2 (Level 3 해금)
     'dragoon':   dict(name='드라군', cost=3, tier=2, hp=110, sh=80, dmg=21, cd=0.9, rng=5.5, kind='single', vis='beam', spr='dragoon', sc=1.1, spd=1.9, rad=0.36,
                       desc='단단한 원거리 주력'),
@@ -183,7 +193,7 @@ ALLY_DEFS = {
     'ghost':     dict(name='고스트', cost=4, tier=2, hp=70, sh=0, dmg=42, cd=1.3, rng=7.5, kind='single', vis='beam', spr='ghost', sc=1.05, spd=1.9, rad=0.30,
                       desc='장거리 저격 — 단일 고피해'),
     'bunker':    dict(name='벙커', cost=3, tier=2, hp=420, sh=0, dmg=10, cd=0.5, rng=5.0, kind='single', vis='bullet', spr='bld_armory', sc=2.1, spd=0.0, rad=0.46, bld=True,
-                      desc='소환 지점에 고정되어 막으면서 사격하는 방어 건물'),
+                      desc='지정 위치에 고정되어 막으면서 사격하는 방어 건물'),
     # ---- Tier 3 (Level 6 해금)
     'archon':    dict(name='아콘', cost=6, tier=3, hp=200, sh=150, dmg=30, cd=1.05, rng=4.5, kind='splash', splash=1.5, vis='bolt', spr='archon', sc=1.2, spd=2.0, rad=0.40,
                       desc='광역 사이오닉 폭발'),
@@ -743,8 +753,20 @@ class Session:
         self.emit({'k': 'wave', 'n': self.level, 'ttl': 1.2})
         return None
 
-    def buy(self, key):
-        """상점에서 시민으로 유닛을 골라 소환 — 내 플랫폼 소환 지점에 즉시 등장."""
+    def place_error(self, x, y, r):
+        """직접 지정한 좌표 (x, y) 에 반지름 r 원을 배치할 수 없으면 사유 문자열, 가능하면 None."""
+        if not placeable_tile(self.layout, x, y):
+            return '보라색 플랫폼(배치 가능 구역) 위에만 배치할 수 있습니다'
+        if not circle_free(self.layout, x, y, r):
+            return '그 위치에는 배치할 수 없습니다 — 바위·우주·본부에 걸칩니다'
+        if not self.spot_clear(x, y, r):
+            return '다른 유닛과 겹치는 위치에는 배치할 수 없습니다'
+        return None
+
+    def buy(self, key, x=None, y=None):
+        """상점에서 시민으로 유닛·건물을 골라 소환.
+        (x, y) 가 주어지면 보라색 플랫폼('P')의 그 좌표에 직접 배치하고,
+        생략하면 기존 소환 지점(SUMMON) 주변에 폴백 소환한다."""
         D = ALLY_DEFS.get(str(key))
         if D is None:
             return '알 수 없는 유닛입니다'
@@ -755,14 +777,28 @@ class Session:
         if self.citizens + 1e-9 < D['cost']:
             return f"시민이 부족합니다 (필요 {D['cost']} · 보유 {int(self.citizens)})"
         r = D.get('rad', 0.32)
-        sp = self.summon_spot(r)
-        if sp is None:
-            return '소환 지점이 가득 찼습니다 — 유닛을 이동시켜 공간을 만드세요'
+        if x is not None and y is not None:
+            try:
+                px, py = float(x), float(y)
+            except Exception:
+                return '배치 위치가 올바르지 않습니다'
+            err = self.place_error(px, py, r)
+            if err:
+                return err
+            sp = (px, py)
+        else:
+            sp = self.summon_spot(r)
+            if sp is None:
+                return '소환 지점이 가득 찼습니다 — 유닛을 이동시켜 공간을 만드세요'
         self.citizens -= D['cost']
         u = self.mk_ally(key, sp[0], sp[1], full=True)
         self.units.append(u)
         self.emit({'k': 'place', 'x': round(sp[0], 2), 'y': round(sp[1], 2), 'key': key, 'ttl': 0.6})
         return None
+
+    def build(self, key, x=None, y=None):
+        """건물 건설 — buy 와 동일(원하는 좌표에 직접 배치)."""
+        return self.buy(key, x, y)
 
     def move(self, ids, gx, gy):
         """선택 유닛을 자유 좌표 (gx, gy) 로 이동 (여러 기면 주변에 산개)."""
@@ -868,13 +904,25 @@ class Session:
         self.emit({'k': 'psionic', 'x0': round(u['x'], 2), 'y0': round(u['y'], 2),
                    'x': round(x, 2), 'y': round(y, 2), 'r': r, 'ttl': D['storm_dur'] + 0.1})
 
+    def sell_rate(self):
+        """환불 비율 — 정비(prep) 시간에는 100% 전액, 웨이브 진행 중에는 60%."""
+        return 1.0 if self.phase == 'prep' else 0.6
+
+    def sell_refund(self, key):
+        D = ALLY_DEFS.get(str(key))
+        if D is None:
+            return 0
+        if self.phase == 'prep':
+            return max(1, int(D['cost']))
+        return max(1, int(D['cost'] * 0.6))
+
     def sell(self, uid):
         if self.over or self.won:
             return '게임이 끝났습니다'
         for i, u in enumerate(self.units):
             if u['id'] == uid:
                 D = ALLY_DEFS[u['k']]
-                back = max(1, int(D['cost'] * 0.6))
+                back = self.sell_refund(u['k'])
                 self.citizens += back
                 self.units.pop(i)
                 self.emit({'k': 'sell', 'x': round(u['x'], 2), 'y': round(u['y'], 2), 'v': back, 'ttl': 0.8})
@@ -1546,7 +1594,7 @@ class Session:
             'st': 1 if self.started else 0, 'ov': 1 if self.over else 0, 'wn': 1 if self.won else 0,
             'bs': min(WAVE_MAX, max(self.best_stage, self.cleared)),
             'tr': round(self.t_round, 1), 'tt': round(self.total_t, 1), 'lim': round(self.limit, 1),
-            'sx': SUMMON[0], 'sy': SUMMON[1],
+            'sx': SUMMON[0], 'sy': SUMMON[1], 'sr': self.sell_rate(),
             'un': [[u['id'], u['k'], round(u['x'], 2), round(u['y'], 2), int(round(u['hp'])), u['mhp'],
                     int(round(u['sh'])), u['msh'], u['kills'], int(u['en']), u['men'],
                     1 if u['hold'] else 0, u.get('dir', 1)] for u in self.units],
@@ -1733,8 +1781,11 @@ class Game:
                     ids = [raw]
                 return [intv(i, 0, 999999, 0) for i in ids if intv(i, 0, 999999, 0) > 0]
 
-            if t == "buy":
-                return s.buy(str(msg.get("k")))
+            if t in ("buy", "build"):
+                key = msg.get("k", msg.get("key", msg.get("kind")))
+                if msg.get("x") is None or msg.get("y") is None:
+                    return s.buy(str(key))
+                return s.buy(str(key), num(msg.get("x"), 0.0, float(BW), -1.0), num(msg.get("y"), 0.0, float(BH), -1.0))
             if t == "move":
                 return s.move(ids_of(msg), num(msg.get("x"), 0, float(BW), -1.0), num(msg.get("y"), 0, float(BH), -1.0))
             if t == "hold":
