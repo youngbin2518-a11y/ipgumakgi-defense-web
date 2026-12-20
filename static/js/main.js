@@ -174,7 +174,7 @@ function updateHint() {
     const hasTank = (G.p.un || []).some(u => u[1] === 'tank' && (G.sel.indexOf(u[0]) >= 0));
     hb.textContent = (G.sel.length === 1 ? '유닛 선택됨' : (G.sel.length + '기 선택됨')) +
       (touch ? ' — 빈 바닥 탭 이동 · 적 탭 일점사 · ⚡스톰 · ⛨홀드' + (hasTank ? ' · 💣시즈' : '')
-        : ' — 우클릭/빈 바닥 클릭 = 이동 · 적 = 일점사 · H 홀드' + (hasTank ? ' · G 시즈모드' : '') + ' · T 스톰 · Delete 판매');
+        : ' — 우클릭 이동 · 적 일점사 · H 홀드' + (hasTank ? ' · G 시즈' : '') + ' · T 스톰 · Del 판매');
     hb.classList.add('show');
   } else if (G.ph === 'play' && G.p) {
     const touch = View.phoneLike();

@@ -370,7 +370,7 @@ const HUD = (() => {
     } else {
       const held = chosen.filter(u => u[11]).length;
       T('selName', chosen.length + '기 선택');
-      T('selStat', (held ? '⛨ 홀드 ' + held + '기 · ' : '') + '우클릭/빈 바닥 탭 = 함께 이동 · H 홀드 · Delete = 전부 판매');
+      T('selStat', (held ? '⛨ ' + held + '기 · ' : '') + '우클릭 이동 · H 홀드 · Del 판매');
       T('selKills', '');
       $('btnSell').textContent = '전부 판매';
       $('btnFocus').classList.toggle('hidden', !(G.p && G.p.foc));
