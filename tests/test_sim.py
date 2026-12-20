@@ -10,9 +10,10 @@
   - 자유 연속 좌표 이동(A* 경로) · 홀드(H) · 충돌 반경 길막(뭉치면 막고, 틈이 있으면 통과)
   - 하이 템플러 에너지(0~250) · 사이오닉 스톰(75) 직접 시전/자동 스톰 · 방어 무시 지속 피해
   - 메딕 지속 치료 · 라운드 타이머(시간 종료 버팀 = 돌파 / 전멸 = 조기 돌파) · 보상·복귀·승패
+  - 시즈 탱크 시즈 모드(공성 모드): 이동 불가 · 사거리 10.5 · 광역 2.2 · 최소 사거리 1.5 · 세이브/스냅샷
   - 업그레이드 6종 · 판매(정비 prep 100% 전액 환불 · 웨이브 중 60%) · 일점사 · 세이브 v2(연속 좌표) · 채팅/관전/랭킹 · 자동진행
-  - 밸런스: 스마트 봇(소환→이동→홀드 길막 + 스톰/메딕) 20라운드 클리어, 방치(lazy) Round 4 패배
-  - JS/HTML 정적 계약(요소 id · 유닛 키 일치 · 스프라이트 존재 · 세이브 키 ipg_save_v2)
+  - 밸런스(매운맛): 스마트 봇(길막 + 메딕 + 템플러 + 시즈탱크 + 업글) 20라운드 클리어, 방치/소수 방치는 R2~R4 패배
+  - JS/HTML 정적 계약(요소 id · 유닛 키 일치 · 스프라이트 존재 · 세이브 키 ipg_save_v2 · 시즈모드 UI)
 """
 import json
 import os
@@ -251,7 +252,7 @@ def t_block():
         if s2.phase != 'wave':
             break
     check(not leaked, "입구 3칸을 몸으로 완전 봉쇄 → 적이 안쪽으로 통과하지 못함")
-    check(s2.kills == 16 and s2.core_hp == 1000, f"Round 1 저글링 16기 전부 입구에서 처치 (kills {s2.kills} · core {int(s2.core_hp)})")
+    check(s2.kills == sim.wave_total(1) == 20 and s2.core_hp == 1000, f"Round 1 저글링 20기 전부 입구에서 처치 (kills {s2.kills} · core {int(s2.core_hp)})")
     # 2기만 막으면 남는 틈으로 적이 지나간다
     s3 = sim.Session('t', '테스터', 1, 'tk', None)
     s3.started = True
@@ -384,6 +385,93 @@ def t_storm_medic():
     check(s3.up['storm'] == 1, "스톰 강화 업그레이드")
 
 
+def t_siege():
+    print("[4b] 시즈 탱크 — 시즈 모드(공성 모드) 전환 · 이동 불가 · 초장거리 · 광역 · 최소 사거리 · 세이브")
+    D = sim.ALLY_DEFS['tank']
+    check(D['kind'] == 'single' and 5.5 <= D['rng'] <= 6.0 and D['cd'] <= 1.0,
+          f"일반 탱크 모드: 이동 가능 · 사거리 {D['rng']} · 단일 포격 · 빠른 연사({D['cd']}s)")
+    check(10.0 <= D['siege_rng'] <= 11.0 and 2.0 <= D['siege_splash'] <= 2.4 and D['siege_cd'] >= 2.0 and D['siege_min'] >= 1.0,
+          f"시즈 모드 스펙: 사거리 {D['siege_rng']} · 광역 {D['siege_splash']} · 쿨 {D['siege_cd']}s · 최소 사거리 {D['siege_min']}")
+    s = sim.Session('t', '테스터', 1, 'tk', None)
+    s.started = True
+    s.level = 3
+    s.citizens = 100
+    check(s.buy('tank', 27.5, 13.0) is None, "시즈 탱크 직접 배치")
+    tk = s.units[-1]
+    check(tk['siege'] is False and tk['hold'] is False, "소환 직후 기본은 일반 탱크 모드 (이동 가능)")
+    check(s.move([tk['id']], 25.5, 13.5) is None and bool(tk['path']), "일반 모드 — 자유 이동 가능")
+    prep_ticks(s, 2.0)
+    check(s.siege([tk['id']]) is None and tk['siege'] is True and tk['hold'] is True, "시즈 모드 전환 → 고정(hold)")
+    check(s.move([tk['id']], 24.0, 12.0) is not None and not tk['path'], "시즈 모드 — 이동 명령 거부 (이동 불가)")
+    check(s.hold([tk['id']], False) is None and tk['siege'] is True and tk['hold'] is True, "홀드 해제로도 시즈 모드 고정은 풀리지 않음")
+    check(s.net()['un'][-1][13] == 1, "스냅샷 un[13] = 시즈 플래그 1")
+    check(s.siege([tk['id']], False) is None and tk['siege'] is False and tk['hold'] is False, "시즈 모드 해제 → 다시 기동 가능")
+    check(s.move([tk['id']], 25.5, 13.5) is None and bool(tk['path']), "시즈 해제 후 이동 명령 가능")
+
+    # 전투 검증 전용 세션 (27.5, 13.0 고정)
+    c = sim.Session('t', '테스터', 1, 'tk', None)
+    c.started = True
+    c.level = 3
+    c.citizens = 100
+    c.buy('tank', 27.5, 13.0)
+    tk2 = c.units[-1]
+    c.siege([tk2['id']], True)
+    c.phase = 'wave'
+    c.queue = []
+    c.wave_total = 1
+
+    def foe(i, x, y):
+        return dict(id=i, k='zergling', x=x, y=y, hp=1000, mhp=1000, sh=0, msh=0, cd=99, atk=0, spd=0.0,
+                    boss=False, r=0.26, stuck=0.0, dir=1, mv=0)
+
+    near = foe(1, 27.5, 12.0)              # 탱크에서 1.0칸 — 최소 사거리 1.5 안
+    c.enemies = [near]
+    for _ in range(30):
+        c.tick(1 / 30)
+    check(near['hp'] == 1000, "시즈 모드 최소 사거리 — 1.5칸 이내 초근접 적은 사격하지 않음")
+    far = foe(2, 27.5, 4.0)                # 탱크에서 9.0칸 (일반 사거리 5.8 밖 · 시즈 10.5 안)
+    side = foe(3, 27.5, 6.0)               # far 에서 2.0칸 (광역 2.2 안)
+    c.enemies = [far, side]
+    tk2['cd'] = 0.0
+    for _ in range(3):
+        c.tick(1 / 30)
+    check(far['hp'] < 1000, f"시즈 모드 초장거리 포격 — 9칸 거리 적 타격 ({1000 - far['hp']:.0f} 피해)")
+    check(side['hp'] < 1000, f"시즈 모드 광역 스플래시 — 목표에서 2칸 떨어진 적도 피해 ({1000 - side['hp']:.0f})")
+    check(tk2['cd'] > 2.0, f"시즈 모드 느린 쿨다운 ({tk2['cd']:.1f}s > 2.0s)")
+    check(any(ev['k'] == 'sboom' for ev in c.events), "시즈 모드 대폭발 이벤트(sboom) 발생")
+
+    # 세이브 v2 — 시즈 상태 저장/복원
+    sv = c.save_dict()
+    check(sv['v'] == 2 and len(sv['un'][0]) == 4 and sv['un'][0][0] == 'tank' and sv['un'][0][3] == 1,
+          f"세이브 v2 유닛 행에 시즈 플래그 저장 [k, x, y, 1] ({sv['un'][0]})")
+    norm = sim.normalize_save(json.loads(json.dumps(sv)))
+    s2 = sim.Session('t2', '테스터', 1, 'tk', None)
+    s2.load_save(norm)
+    check(s2.units[0]['k'] == 'tank' and s2.units[0]['siege'] is True and s2.units[0]['hold'] is True, "세이브 복원 → 시즈 모드 유지")
+    norm0 = sim.normalize_save({'lv': 3, 'ci': 5, 'un': [['tank', 26.5, 12.5]], 'dead': []})
+    check(norm0['un'][0][3] == 0, "일반 탱크 저장(3요소)은 시즈 아님으로 정규화")
+
+    # Game.cmd — siege 명령
+    g = sim.Game(os.path.join(ROOT, 'ipgumakgi_test.db'))
+    g.running = False
+    a, _ = g.join('영빈', '1', 0, 'tks')
+    g.cmd(a, {'t': 'new', 'lv': 3})
+    a.citizens = 30
+    g.cmd(a, {'t': 'buy', 'k': 'tank', 'x': 26.5, 'y': 12.5})
+    tid = a.units[-1]['id']
+    check(g.cmd(a, {'t': 'siege', 'ids': [tid]}) is None and a.units[-1]['siege'] is True, "cmd siege → 시즈 모드 ON")
+    check(g.cmd(a, {'t': 'move', 'ids': [tid], 'x': 27.5, 'y': 13.0}) is not None and not a.units[-1]['path'],
+          "cmd move — 시즈 모드 탱크는 이동 거부")
+    check(g.cmd(a, {'t': 'siege', 'ids': [tid], 'on': False}) is None and a.units[-1]['siege'] is False, "cmd siege on:false → 시즈 해제")
+    g.cmd(a, {'t': 'buy', 'k': 'zealot', 'x': 24.5, 'y': 12.5})
+    zid = a.units[-1]['id']
+    check(g.cmd(a, {'t': 'siege', 'ids': [zid]}) is not None, "cmd siege — 시즈 탱크가 아닌 유닛은 거부")
+    try:
+        os.remove(os.path.join(ROOT, 'ipgumakgi_test.db'))
+    except Exception:
+        pass
+
+
 def t_wave_timer():
     print("[5] 라운드 타이머 생존 · 처치 · 보상 · 복귀 · 승패")
     check(all(w.get('limit', 0) >= 40 for w in sim.WAVES), "20개 라운드 모두 제한 시간(limit) 보유")
@@ -429,7 +517,7 @@ def t_wave_timer():
         s2.tick(1 / 30)
         if s2.phase != 'wave':
             break
-    check(s2.phase == 'prep' and s2.clear_reason == 'kill' and s2.kills == 16, "전멸 → 조기 돌파 (reason=kill)")
+    check(s2.phase == 'prep' and s2.clear_reason == 'kill' and s2.kills == 20, "전멸 → 조기 돌파 (reason=kill)")
     check(s2.t_round < 40, f"조기 돌파 시간 {s2.t_round:.1f}s < 제한 40s")
     check(s2.hp_check if hasattr(s2, 'hp_check') else s2.core_hp == 1000, "본부 체력 유지 (1000)")
     # 3) 전사 병력 복귀
@@ -510,12 +598,14 @@ def t_waves():
             assert k in sim.ENEMY_DEFS, (i, k)
             assert c >= 1 and gap > 0 and d >= 0
     check(True, "모든 웨이브 유닛 키 유효")
-    check(sim.wave_grant(1) == 4, "Round 1 돌파 보상 시민 4")
-    check(sim.wave_grant(5) == 3 + 5, "Round 5 보상 = 8")
-    check(sim.wave_grant(10) == 3 + 10 + 2, "Round 10 보스 = +2 (15)")
-    check(sim.wave_grant(10, 2) == 17, "시민 수입 업그레이드 +2")
-    check(sim.wave_hp_mul(1) == 1.0 and sim.wave_hp_mul(20) > 8, "라운드 체력 경사 (1→×8+)")
-    check(sim.wave_atk_mul(1) == 1.0 and sim.wave_atk_mul(20) > 2.5, "라운드 공격력 경사")
+    check(sim.wave_grant(1) == 3, "Round 1 돌파 보상 시민 3 (타이트 경제)")
+    check(sim.wave_grant(5) == 3 + 2, "Round 5 보상 = 5")
+    check(sim.wave_grant(10) == 3 + 5 + 2, "Round 10 보스 = +2 (10)")
+    check(sim.wave_grant(10, 2) == 12, "시민 수입 업그레이드 +2")
+    check(sim.wave_hp_mul(1) == 1.0 and sim.wave_hp_mul(20) > 10, "라운드 체력 경사 (1→×10+)")
+    check(sim.wave_atk_mul(1) == 1.0 and sim.wave_atk_mul(20) > 2.8, "라운드 공격력 경사")
+    check(sim.ENEMY_ALLY_DMG_MUL >= 0.60 and sim.ENEMY_CORE_DMG_MUL >= 0.55, f"매운맛 피해 보정 (아군 ×{sim.ENEMY_ALLY_DMG_MUL} · 본부 ×{sim.ENEMY_CORE_DMG_MUL})")
+    check(sim.wave_total(1) == 20 and sim.wave_total(10) > 33 and sim.wave_total(20) > 45, "초·중·후반 물량 상향")
 
 
 def t_save():
@@ -607,15 +697,16 @@ def t_save():
 
 
 def t_balance():
-    print("[9] 밸런스 — 스마트 봇 20라운드 클리어 · 방치(lazy) 패배")
+    print("[9] 밸런스(매운맛) — 스마트 봇 20라운드 클리어 · 방치/소수 방치는 R2~R4 패배")
     sys.path.insert(0, os.path.join(ROOT, 'tests'))
     import bot_helper
 
     s, rounds = bot_helper.bot('smart', verbose=False, base=1)
-    check(s.won and s.cleared == 20, f"스마트 봇(소환→이동→홀드 길막 + 스톰·메딕 + 업글) 20라운드 클리어 (kills {s.kills})")
-    check(s.core_hp == 1000, f"스마트 봇 본부 체력 1000 유지 (core {int(s.core_hp)})")
+    check(s.won and s.cleared == 20, f"스마트 봇(길막 + 메딕 + 템플러 + 시즈탱크 + 업글) 20라운드 클리어 (kills {s.kills})")
+    check(0 < s.core_hp < 1000, f"매운맛 밸런스 — 스마트 봇도 안심할 수 없음 (본부 HP {int(s.core_hp)}/1000 · 0보다 크고 만전이 아님)")
+    check(any(u['k'] == 'tank' and u.get('siege') for u in s.units), "스마트 봇이 시즈 탱크를 시즈 모드로 운용")
     check(any(r[1] == 'prep' for r in rounds), "라운드 돌파 기록 존재")
-    # 방치: 시작 5시민으로 질럿 3 + 마린 2 만 소환하고 아무것도 안 함
+    # 방치 1: 시작 5시민으로 질럿 3 + 마린 2 만 소환하고 아무것도 안 함 (소환 지점 방치)
     for base in (1, 2, 3):
         s2 = sim.Session('x', 'lazy', base, 'tk', None)
         s2.started = True
@@ -625,13 +716,31 @@ def t_balance():
         for lv in range(1, 21):
             s2.begin_wave()
             n = 0
-            while s2.phase == 'wave' and n < 30 * 400:
+            while s2.phase == 'wave' and n < 30 * 120:
                 s2.tick(1 / 30)
                 n += 1
             if s2.phase != 'prep':
                 die = lv
                 break
-        check(die is not None and die <= 5, f"방치 플레이(base {base})는 Round {die} 에 패배")
+        check(die is not None and 2 <= die <= 4, f"방치 플레이(base {base})는 Round {die} 에 패배")
+    # 방치 2: 1티어 소수(질럿 3 + 마린 2)를 입구에 세워두고 보상도 안 쓰고 방치해도 R2~R4 패배
+    for base in (1, 2, 3):
+        s3 = sim.Session('x', 'afk-choke', base, 'tk', None)
+        s3.started = True
+        spots = [(26.42, 8.5), (27.5, 8.5), (28.58, 8.5), (26.6, 10.35), (27.6, 10.35)]
+        for k, (x, y) in zip(('zealot', 'zealot', 'zealot', 'marine', 'marine'), spots):
+            s3.buy(k, x, y)
+        die = None
+        for lv in range(1, 21):
+            s3.begin_wave()
+            n = 0
+            while s3.phase == 'wave' and n < 30 * 120:
+                s3.tick(1 / 30)
+                n += 1
+            if s3.phase != 'prep':
+                die = lv
+                break
+        check(die is not None and 2 <= die <= 4, f"1티어 소수 입구 방치(base {base})는 Round {die} 에 패배")
 
 
 def t_static():
@@ -686,6 +795,18 @@ def t_static():
     check("btnAutoStorm" in hud and "btnHold" in hud and "btnStorm" in hud, "HUD 자동 스톰·홀드·스톰 버튼 연결")
     check("drawStorm" in rend and "heal" in rend and "홀드" in rend, "렌더러 스톰 번개·치료 빔·홀드 표시")
     check("ART.isAllyWalkAt" in main and "doStormAt" in main and "holdToggle" in main, "main.js 자유 이동·스톰 시전·홀드")
+    # 시즈 탱크 시즈 모드 — 서버 상태 · 스냅샷 · 렌더 · UI 토글 · 세이브 계약
+    check("def siege" in sim_src and "siege_dmg" in sim_src and "siege_splash" in sim_src and "siege_min" in sim_src,
+          "sim.py 시즈 모드 규칙(이동 불가 · 초장거리 · 광역 · 최소 사거리)")
+    check("1 if u.get('siege') else 0" in sim_src and "'sboom'" in sim_src, "sim.py 스냅샷 시즈 플래그·대폭발 이벤트")
+    check('id="btnSiege"' in html and "시즈모드" in html and "시즈 모드" in html, "index.html 시즈모드 버튼·안내")
+    check("btnSiege" in hud and "onSiege" in hud and "시즈 모드" in hud, "hud.js 시즈모드 버튼·선택 바 시즈 표시")
+    check("toggleSiegeMode" in main and "'g'" in main and "t: 'siege'" in main and "siege: toggleSiegeMode" in main,
+          "main.js G 단축키·시즈모드 토글 요청")
+    check("sieged" in rend and "시즈" in rend and "sboom" in rend and "'siege'" in rend, "render.js 시즈 앵커·포신 연장·대폭발")
+    check("u[1] === 'tank' && u[13]" in save, "save.js 세이브에 시즈 모드 상태 저장")
+    check("case 'siege'" in main, "main.js 시즈 이벤트 사운드")
+    check("btnSiege.on" in open(os.path.join(sd, 'style.css'), encoding='utf-8').read(), "style.css 시즈모드 ON 스타일")
     # 직접 위치 배치(pendingBuild) · 배치 고스트 · 배치 취소 · prep 100% 환불 계약
     check("pendingBuild" in main and "placeCheckAt" in main and "tryPlaceAt" in main and "cancelPendingBuild" in main, "main.js 배치 대기 모드·배치 판정·취소")
     check("G.pendingBuild === k" in hud and "setCancelPlace" in hud and "btnCancelPlace" in hud, "hud.js 카드 강조·배치 취소 버튼")
@@ -700,7 +821,7 @@ def t_static():
 
 
 def main():
-    for fn in (t_map, t_shop, t_place, t_block, t_storm_medic, t_wave_timer, t_upgrade, t_waves, t_save, t_balance, t_static):
+    for fn in (t_map, t_shop, t_place, t_block, t_storm_medic, t_siege, t_wave_timer, t_upgrade, t_waves, t_save, t_balance, t_static):
         fn()
     print()
     if FAILS:

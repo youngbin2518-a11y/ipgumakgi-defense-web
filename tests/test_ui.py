@@ -90,7 +90,7 @@ def st(page):
         k: G.p && G.p.k, hp: G.p && G.p.hp, sp: G.p && G.p.sp, au: G.p && G.p.au, as: G.p && G.p.as,
         lim: G.p && G.p.lim, tr: G.p && G.p.tr, sx: G.p && G.p.sx, sy: G.p && G.p.sy,
         up: G.p && Object.assign({}, G.p.up),
-        un: G.p ? G.p.un.map(u => ({id: u[0], k: u[1], x: u[2], y: u[3], hp: u[4], mhp: u[5], sh: u[6], msh: u[7], kills: u[8], en: u[9], men: u[10], hold: u[11]})) : [],
+        un: G.p ? G.p.un.map(u => ({id: u[0], k: u[1], x: u[2], y: u[3], hp: u[4], mhp: u[5], sh: u[6], msh: u[7], kills: u[8], en: u[9], men: u[10], hold: u[11], siege: u[13] ? 1 : 0})) : [],
         en: G.p ? G.p.en.map(e => ({id: e[0], k: e[1], x: e[2], y: e[3], hp: e[4]})) : [],
         q: G.p ? G.p.q : 0, wk: G.p ? G.p.wk : 0, wt: G.p ? G.p.wt : 0, foc: G.p ? G.p.foc : 0,
         stm: G.p ? G.p.stm.length : 0,
@@ -116,6 +116,7 @@ def st(page):
                autoStormOn: document.getElementById('btnAutoStorm').classList.contains('on'),
                holdOn: document.getElementById('btnHold').classList.contains('on'),
                stormOn: document.getElementById('btnStorm').classList.contains('on'),
+               siegeOn: document.getElementById('btnSiege').classList.contains('on'),
                hint: document.getElementById('hintBar').classList.contains('show') ? document.getElementById('hintBar').textContent : '',
                btnSell: document.getElementById('btnSell').textContent, btnSellTitle: document.getElementById('btnSell').title,
                selBar: document.getElementById('selBar').classList.contains('hidden') ? '' : document.getElementById('selBar').innerText.replace(/\\n/g, ' ') },
@@ -149,11 +150,11 @@ def main():
         print("1) 로비")
         check("골라서 개인입구막기" in page.title(), "타이틀")
         sub = page.inner_text(".logoSub")
-        for kw in ("원작 언덕 지형", "흙 언덕", "바위 절벽", "보라 우주 플랫폼", "자유 RTS 컨트롤", "스톰", "메딕", "타이머 생존", "20 ROUND", "TOP10"):
+        for kw in ("원작 언덕 지형", "흙 언덕", "바위 절벽", "보라 우주 플랫폼", "자유 RTS 컨트롤", "스톰", "메딕", "시즈모드", "타이머 생존", "20 ROUND", "TOP10"):
             check(kw in sub, f"로비 부제 '{kw}'")
         help_txt = page.inner_text(".lobbyHelp")
         for kw in ("자유 RTS 컨트롤", "배치 대기", "보라색 플랫폼", "100%", "홀드(H)", "충돌 반경", "사이오닉 스톰(75)", "자동 스톰", "메딕", "유닛 23종",
-                   "타이머 생존", "시민이 지급", "일점사", "바닥 클릭"):
+                   "타이머 생존", "시민이 지급", "일점사", "바닥 클릭", "시즈 모드", "시즈모드", "매운맛"):
             check(kw in help_txt, f"로비 도움말 '{kw}'")
         check(page.evaluate("() => document.querySelectorAll('#basePick button').length") == 6, "기지 선택 6개")
         check(page.evaluate("() => document.getElementById('minimap').width") == 256, "미니맵 캔버스 256")
@@ -338,7 +339,7 @@ def main():
         page.click("#btnStart")
         page.wait_for_timeout(500)
         s = st(page)
-        check(s["pph"] == "wave" and s["wt"] == 16, "ROUND 1 웨이브 시작 (저글링 16)")
+        check(s["pph"] == "wave" and s["wt"] == 20, "ROUND 1 웨이브 시작 (저글링 20)")
         check(s["sp"] == 1, "기본 배속 1x")
         page.click("#spd3")
         page.wait_for_timeout(300)
@@ -366,7 +367,7 @@ def main():
         wait_wave_end(page)
         s = st(page)
         check(s["pph"] == "prep" and s["lv"] == 2, "ROUND 1 돌파 → Level 2")
-        check(s["k"] == 16, f"처치 16기 ({s['k']})")
+        check(s["k"] == 20, f"처치 20기 ({s['k']})")
         check(s["ci"] > 0, f"돌파 보상 시민 지급 (시민 {s['ci']})")
         check(s["hud"]["lv"] == "2" and s["hud"]["startLbl"] == "ROUND 2", "HUD Level 2 · ROUND 2 버튼")
         shot(page, "07_desktop_cleared")
@@ -406,6 +407,46 @@ def main():
             s = st(page)
             bnk = next((u for u in s["un"] if u["k"] == "bunker"), None)
             check(bnk is not None and abs(bnk["x"] - 27.0) < 0.15 and abs(bnk["y"] - 14.5) < 0.15, f"벙커를 고른 위치 (27.0, 14.5) 에 직접 건설 ({bnk and (bnk['x'], bnk['y'])})")
+            # 시즈 탱크 — 시즈 모드(공성 모드) 토글 UI (G 단축키 · 💣 시즈모드 버튼)
+            place_card(page, "tank", 28.4, 13.2, wait=480)
+            s = st(page)
+            tk = next((u for u in s["un"] if u["k"] == "tank"), None)
+            check(tk is not None and abs(tk["x"] - 28.4) < 0.15 and abs(tk["y"] - 13.2) < 0.15 and tk["siege"] == 0,
+                  f"시즈 탱크를 고른 위치 (28.4, 13.2) 에 직접 배치 — 기본은 일반 탱크 모드 ({tk and (tk['x'], tk['y'])})")
+            page.evaluate("(id) => IPG.select([id])", tk["id"])
+            page.wait_for_timeout(320)
+            s = st(page)
+            check("시즈 탱크" in s["hud"]["selBar"] and "일반 모드" in s["hud"]["selBar"], f"선택 바 — 일반 모드 표시: {s['hud']['selBar'][:72]}")
+            check(not s["hud"]["siegeOn"], "일반 모드일 때 💣 시즈모드 버튼 OFF")
+            page.keyboard.press("g")
+            page.wait_for_timeout(550)
+            s = st(page)
+            tk2 = next(u for u in s["un"] if u["id"] == tk["id"])
+            check(tk2["siege"] == 1, "G 단축키 → 시즈 모드 전환 (스냅샷 siege=1)")
+            check(s["hud"]["siegeOn"], "💣 시즈모드 버튼 ON 표시")
+            check(any("시즈 모드 ON" in t for t in s["toast"]), "시즈 모드 ON 토스트")
+            check("시즈 모드" in s["hud"]["selBar"], f"선택 바 — 시즈 모드 표시: {s['hud']['selBar'][:72]}")
+            shot(page, "16_desktop_siege")
+            # 시즈 모드에서는 이동 불가 — 우클릭 이동 시도 → 서버 거부 토스트 · 좌표 유지
+            right_click_world(page, 24.5, 12.0)
+            page.wait_for_timeout(500)
+            s = st(page)
+            tk3 = next(u for u in s["un"] if u["id"] == tk["id"])
+            check(any("시즈 모드" in t and "이동" in t for t in s["toast"]), f"시즈 모드 이동 거부 토스트 ({s['toast'][-1:]})")
+            check(tk3["siege"] == 1 and abs(tk3["x"] - 28.4) < 0.2 and abs(tk3["y"] - 13.2) < 0.2,
+                  f"시즈 모드 — 이동 불가 (좌표 유지 {tk3['x']}, {tk3['y']})")
+            # 💣 시즈모드 버튼 클릭 → 시즈 모드 해제
+            page.click("#btnSiege")
+            page.wait_for_timeout(550)
+            s = st(page)
+            tk4 = next(u for u in s["un"] if u["id"] == tk["id"])
+            check(tk4["siege"] == 0 and not s["hud"]["siegeOn"], "💣 시즈모드 버튼 클릭 → 시즈 모드 해제")
+            # 다시 버튼으로 시즈 모드 ON (세이브/이어하기 검증용)
+            page.click("#btnSiege")
+            page.wait_for_timeout(550)
+            s = st(page)
+            tk5 = next(u for u in s["un"] if u["id"] == tk["id"])
+            check(tk5["siege"] == 1 and s["hud"]["siegeOn"], "💣 시즈모드 버튼 클릭 → 시즈 모드 다시 ON")
             # 다른 유닛·건물과 겹치는 위치 → 거부 토스트 · 대기 유지
             n_before = len(s["un"])
             page.click('.card[data-k="marine"]')
@@ -450,6 +491,10 @@ def main():
             check(st(page)["as"] == 0, "자동 스톰 토글 OFF")
             page.click("#btnAutoStorm")
             page.wait_for_timeout(300)
+            # 시즈 탱크 없이 💣 시즈모드 버튼 → 거부 안내
+            page.click("#btnSiege")
+            page.wait_for_timeout(300)
+            check(any("시즈 탱크" in t for t in st(page)["toast"]), "시즈 탱크 없이 💣 시즈모드 버튼 → 거부 안내")
 
         print("8) 판매(정비 prep 100% 전액 환불) · 자동진행 · 정보 탭 · 도움말 · 채팅")
         page.keyboard.press("Escape")
@@ -481,7 +526,7 @@ def main():
         page.wait_for_timeout(250)
         help2 = page.inner_text("#helpOverlay")
         check(page.evaluate("() => !document.getElementById('helpOverlay').classList.contains('hidden')"), "도움말 오버레이 열림")
-        for kw in ("자유 RTS 컨트롤", "홀드", "사이오닉 스톰", "배치 대기", "보라색 플랫폼", "100%", "모바일"):
+        for kw in ("자유 RTS 컨트롤", "홀드", "사이오닉 스톰", "배치 대기", "보라색 플랫폼", "100%", "모바일", "시즈"):
             check(kw in help2, f"도움말 '{kw}'")
         shot(page, "09_desktop_help")
         page.click("#helpClose")
@@ -516,6 +561,10 @@ def main():
         check(all(any(abs(u["x"] - ru[1]) < 0.2 and abs(u["y"] - ru[2]) < 0.2 for ru in sv["un"]) for u in s["un"]), "복원된 유닛이 저장된 연속 좌표 그대로")
         if dbg:
             check(s["up"]["atk"] == 1, "업그레이드 복원")
+            tk_r = next((u for u in s["un"] if u["k"] == "tank"), None)
+            check(tk_r is not None and tk_r["siege"] == 1, "세이브/이어하기 후 시즈 탱크 시즈 모드 유지")
+            check(any(len(ru) >= 4 and ru[0] == "tank" and ru[3] == 1 for ru in sv["un"]), "세이브 유닛 행에 시즈 플래그 저장")
+            check(s["hud"]["siegeOn"], "복원 후 시즈모드 버튼 ON 유지")
         shot(page, "10_desktop_continue")
 
         print("10) 실시간 — 친구 접속 · 채팅 · 관전")
@@ -571,7 +620,7 @@ def main():
         s = st(mp)
         check(s["view"]["land"] and not s["view"]["rotated"], f"모바일 가로 UI (land={s['view']['land']})")
         check(s["base"] == 2 and s["shopCards"] == 23, "기지 2 선택 · 상점 카드 23")
-        for bid in ("btnStorm", "btnHold", "btnAll"):
+        for bid in ("btnStorm", "btnHold", "btnAll", "btnSiege"):
             check(mp.evaluate("(id) => { const r=document.getElementById(id).getBoundingClientRect(); return r.width>0 && r.right <= window.innerWidth+1 && r.bottom <= window.innerHeight+1 && r.left>=0; }", bid),
                   f"모바일 액션 버튼 #{bid} 화면 안에 표시")
         shot(mp, "12_mobile_prep")
@@ -620,6 +669,11 @@ def main():
         mp.wait_for_timeout(300)
         s = st(mp)
         check(not s["stormMode"], "모바일 ⚡ 스톰 버튼 — 하이 템플러 없으면 거부 안내")
+        # 시즈모드 버튼 (시즈 탱크 없으면 안내 토스트)
+        mp.tap("#btnSiege")
+        mp.wait_for_timeout(300)
+        s = st(mp)
+        check(any("시즈 탱크" in t for t in s["toast"]), "모바일 💣 시즈모드 버튼 — 시즈 탱크 없으면 거부 안내")
         # 전체 선택 버튼
         mp.tap("#btnAll")
         mp.wait_for_timeout(250)
