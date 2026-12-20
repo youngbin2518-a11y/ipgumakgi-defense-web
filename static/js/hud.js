@@ -6,6 +6,7 @@
 
 const HUD = (() => {
   const $ = (id) => document.getElementById(id);
+  const spriteURL = (k) => (typeof SPRITE_DATA !== 'undefined' && SPRITE_DATA[k]) ? SPRITE_DATA[k] : ('/static/sprites/' + k + '.png');
   const BASE_COL = ['#ff6b6b', '#5b8cff', '#37d6c9', '#c06bff', '#ff9f43', '#57e36a'];
   let H = {};                 // 핸들러
   let built = false;
@@ -38,8 +39,9 @@ const HUD = (() => {
       b.className = 'card t' + A.tier;
       b.dataset.k = k;
       b.innerHTML =
-        '<img src="/static/sprites/' + A.spr + '.png" alt="" draggable="false">' +
+        '<img alt="" draggable="false">' +
         '<div class="cname"></div><div class="ccost"></div><div class="cdesc"></div>';
+      b.querySelector('img').src = spriteURL(A.spr);
       b.querySelector('.cname').textContent = A.n;
       b.querySelector('.ccost').textContent = '👤 ' + A.cost + ' · ' + (A.bld ? '건물' : '유닛');
       b.querySelector('.cdesc').textContent = (H.shopDesc && H.shopDesc[k]) || '';

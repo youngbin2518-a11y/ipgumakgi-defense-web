@@ -78,6 +78,7 @@ const ART = (() => {
     ultralisk:   { src: 'ultralisk_anim.png',   n: 15, fps: 7 },
     torrasque:   { src: 'torrasque_anim.png',   n: 15, fps: 7 },
   };
+  const sprUrl = (k) => (typeof SPRITE_DATA !== 'undefined' && SPRITE_DATA[k]) ? SPRITE_DATA[k] : ('/static/sprites/' + k + '.png');
   const SPR = {};
   const ANIM = {};      // key -> [canvas x n]
   const SHEET = {};     // key -> bool
@@ -88,7 +89,7 @@ const ART = (() => {
       const im = new Image();
       im.onload = () => { loaded++; if (ANIM_SHEET[k]) loadSheet(k); };
       im.onerror = () => { SPR[k] = null; };
-      im.src = '/static/sprites/' + k + '.png';
+      im.src = sprUrl(k);
       SPR[k] = im;
     });
   }
@@ -110,7 +111,7 @@ const ART = (() => {
       ANIM[key] = frs; SHEET[key] = true;
     };
     im.onerror = () => { SHEET[key] = false; };
-    im.src = '/static/sprites/' + S.src;
+    im.src = sprUrl(S.src.replace('.png', ''));
   }
   function ok(key) { const im = SPR[key]; return !!(im && im.complete && im.naturalWidth > 0); }
   function ready() { return loaded >= SPR_KEYS.length; }
