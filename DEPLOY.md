@@ -1,8 +1,8 @@
 # 배포 기록 — 🛡️ 골라서 개인입구막기 (ipgumakgi-defense-web)
 
 - 저장소: https://github.com/youngbin2518-a11y/ipgumakgi-defense-web (public · 2026-12-20 생성)
-- Render: 무료 Free 웹 서비스 (Singapore · `gunicorn -w 1 --threads 32 --timeout 120 -b 0.0.0.0:$PORT app:app` · health `/healthz` · `IPG_DEBUG` 미설정)
-- 라이브 URL: https://ipgumakgi-defense.onrender.com
+- Render: 무료 Free 웹 서비스 (Singapore · `gunicorn -w 1 --threads 32 --timeout 120 -b 0.0.0.0:$PORT app:app` · health `/healthz` · `IPG_DEBUG` 미설정 · 서비스 `srv-dcjiug0m7kps73addfmg`)
+- 라이브 URL: https://ipgumakgi-defense-web.onrender.com (2026-12-20 확인 · `ipgumakgi-defense.onrender.com` 은 `x-render-routing: no-server` 404 이므로 쓰지 않는다)
 
 ## 배포 절차 (이 환경의 고정 흐름)
 
@@ -12,6 +12,16 @@
    - 하위 폴더: `https://github.com/<owner>/<repo>/upload/main/static/js` 처럼 경로를 붙이면 그 폴더로 업로드된다. (같은 페이지에서 여러 파일을 올리면 목록에 쌓이고, 마지막에 `Commit changes` 한 번)
 3. Render 대시보드에서 **Manual Deploy → Deploy latest commit**.
 4. 배포 후 `/healthz` 200 확인 + 로컬 `tests/test_ui.py https://<live>` 로 라이브 실플레이 검증.
+
+## 2026-12-20 2차 배포 (원작 언덕 지형 · 자유 RTS 컨트롤 · 스톰/메딕 · 타이머 생존 개편)
+
+- 기능 요약: 원작 스샷 구도 지형(위·왼쪽 흙 언덕 · 중앙 바위 절벽 · 오른·아래 L자 보라 우주 플랫폼 · 3칸 폭 입구(열 26~28, 행 6~9) · 본부 4×3 HP 1000) · **격자 배치 폐기 → 자유 연속 좌표 RTS**(카드 클릭 즉시 소환 · A* 이동 · 좌클릭/드래그 박스 선택 · 우클릭/탭 이동·일점사 · 원형 충돌 길막) · **홀드(H / ⛨ 버튼)** · **하이 템플러 에너지(0~250) + 사이오닉 스톰 75**(T+바닥 직접 시전 / 자동 스톰 토글, 강렬한 푸른 번개) · **메딕 추가(23종, 지속 치료)** · **라운드 타이머 생존**(R1 40s→R20 100s, 카운트다운 `01:27` 스타일, 시간 종료 버팀 또는 전멸 시 돌파) · 세이브 **`ipg_save_v2`**(연속 좌표) · 20라운드 · 6업그레이드 · 실시간 접속자·관전·채팅·TOP10.
+- 커밋: `7022779`(sim.py·app.py·README.md) → `de05794`(static/index.html·style.css) → `6d7a08b`(static/js/art·render·main·hud·save·sprites_data.js — 메딕 스프라이트 번들 32종) → `460190c`(tests/test_sim.py·test_ui.py·bot_helper.py).
+- Render Manual Deploy `dep-dcjjpnlbedkc73ft2mi0` (Source `460190c` · 2026-12-20 11:26:38 KST 시작 · Live).
+- 라이브 확인: `/healthz` 200 · `static/js/*`·`index.html`·`style.css` sha256 == 로컬 13개 파일 전부 SAME · 새 HTML에 `btnAutoStorm`/`btnHold`/`자유 RTS 컨트롤` 존재.
+- 라이브 실플레이 검증 (`python3 tests/test_ui.py https://ipgumakgi-defense-web.onrender.com`, 프로덕션 `IPG_DEBUG` 꺼짐 상태): **ALL UI TESTS PASSED · JS ERRORS: []** · 렌더 61.2 fps · 카드 클릭 즉시 소환 → 입구 이동 → 홀드 → R1 16기 전멸 돌파 → 보상 시민 업글 → 판매 → 정보·도움말·채팅 → 세이브 `ipg_save_v2` 이어하기(연속 좌표 그대로) → 친구 접속·관전 → 모바일 가로 844×390 카드 탭 소환·유닛 탭 선택·바닥 탭 이동·홀드·전체·스타트 전부 통과.
+- 로컬 검증: `tests/test_sim.py` 실패 0 (지형·길막/틈·스톰·메딕·타이머·세이브 v2·스마트 봇 20라운드 클리어 core 1000 / 방치 R4 패배) · `tests/test_ui.py` 로컬(IPG_DEBUG=1) 통과 · 스마트 봇: 20라운드 클리어(처치 573, 본부 1000) · 방치: Round 4 패배(3개 기지).
+- 스크린샷: `screenshots/01~13`(라이브 실행) · `04_desktop_upgrade`·`08_desktop_storm_cast`·`14_desktop_showcase_storm`·`15_mobile_showcase_storm`(로컬 디버그/쇼케이스 — 메딕·하이 템플러·스톰).
 
 ## 2026-12-20 1차 배포
 

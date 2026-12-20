@@ -3,7 +3,7 @@
 스타크래프트1 유즈맵 「골라서 개인입구막기 / 개인 입구 방어하기(개언막)」를 인게임 스크린샷(`photo-f5ebd42f…jpg`)과 블로그 공략 그대로 웹으로 옮긴 게임.
 플레이어마다 **독립된 언덕 기지**(2×3 = 6개 기지 중 하나)를 맡아, **흙 언덕** 위에서 내려와 **바위 절벽**을 끼고 돌아 **L자형 보라 우주 플랫폼 입구(3칸 폭)** 로 들어오는 적을 **자유 RTS 컨트롤**(이동·홀드·스톰·메딕)로 몸으로 막고 **라운드 제한 시간**을 버텨 **20 라운드**를 클리어한다.
 
-- **라이브**: https://ipgumakgi-defense.onrender.com (Render Free · 서비스 `srv-dcjiug0m7kps73addfmg` · `/healthz` 200)
+- **라이브**: https://ipgumakgi-defense-web.onrender.com (Render Free · 서비스 `srv-dcjiug0m7kps73addfmg` · `/healthz` 200)
 - **저장소**: https://github.com/youngbin2518-a11y/ipgumakgi-defense-web
 - **스택**: Flask + flask-sock(WebSocket `/ws` · 폴링 폴백 `/api/sync`) + 서버 권위 시뮬레이션(`sim.py`) + Canvas 클라이언트(`static/js/*`) + SQLite 랭킹(`ipgumakgi.db`)
 - **그래픽**: 리마스터(SCR) 유닛·건물 스프라이트 32종(128×128 PNG · **메딕 포함**) + 다프레임 시트 5종 · 캔버스로 그린 원작 언덕 지형(흙 언덕·바위 절벽·보라 우주 플랫폼·우주 배경·본부) · 강렬한 푸른 번개 사이오닉 스톰 · Web Audio BGM/효과음
