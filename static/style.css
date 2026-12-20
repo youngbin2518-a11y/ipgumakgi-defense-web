@@ -91,6 +91,9 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
 #actionBar button kbd { font-size: 9.5px; background: #0d1230; border: 1px solid #3b4a9c; border-radius: 4px; padding: 0 4px; color: #9fb0ff; font-family: inherit; }
 #btnStorm { border-color: #4aa8ff !important; color: #cfeaff !important; background: #14305a !important; }
 #btnStorm.on { background: #2a63c8 !important; border-color: #bfe4ff !important; color: #fff !important; box-shadow: 0 0 0 2px rgba(120,200,255,0.55), 0 2px 10px rgba(60,140,255,0.7); }
+#btnSiege { border-color: #ff9d4a !important; color: #ffe4c4 !important; background: #4a2c12 !important; }
+#btnSiege.on { background: #c96a1e !important; border-color: #ffd9a0 !important; color: #fff !important; box-shadow: 0 0 0 2px rgba(255,170,80,0.55), 0 2px 10px rgba(255,120,40,0.7); }
+#btnSiege.dim { opacity: 0.55; }
 #btnHold.on { background: #6b5418 !important; border-color: #ffd452 !important; color: #fff3c8 !important; box-shadow: 0 0 0 2px rgba(255,212,82,0.45); }
 #timer.urgent { color: #ff6a6a; text-shadow: 0 2px 6px #000, 0 0 14px #ff2a2a; }
 
