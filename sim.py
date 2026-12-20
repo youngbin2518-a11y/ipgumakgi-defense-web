@@ -1,17 +1,22 @@
 """
-🛡️ 골라서 개인입구막기 — 서버 권위 시뮬레이션 (스타크래프트1 우주 플랫폼 타일셋)
+🛡️ 골라서 개인입구막기 — 서버 권위 시뮬레이션
+   (원작 언덕 지형 · 자유 연속 좌표 RTS 컨트롤 + 라운드 타이머 생존)
 
-원작 유즈맵 「골라서 개인입구막기」 / 「개인 입구 방어하기(개언막)」 규칙을 웹으로 옮겼다.
-  · 우주 플랫폼(Space Platform) 타일셋의 독립 방어 기지 — 위쪽 진입로(흙길)에서 적이 내려와
-    좁은 입구(3칸 폭 보라 플랫폼 길목)를 지나 기지 안뜰 → 본부(코어)로 들어온다.
-  · 플레이어는 매 라운드 받는 '시민'을 모아 상점(유닛 선택 구역)에서 유닛·건물을 골라(골라서)
-    입구를 막고(길막), 업그레이드 구역에서 강화하며 최종 라운드(20)까지 버틴다.
-  · 전사한 병력은 라운드를 돌파하면 복귀. 시민은 저축(적립) 가능.
-  · 전장 격자: 타일 1칸 = 유닛 1기. 적은 코어까지의 BFS 유량장(flow field)을 따라 행군하고,
-    앞 타일이 아군으로 막혀 있으면 멈춰 서서 공격한다(줄서기 대열).
+원작 유즈맵 「골라서 개인입구막기」 / 「개인 입구 방어하기(개언막)」 구도를 따른다.
+  · 위쪽·왼쪽 = 넓은 흙 언덕(적 스폰·행군 구역)
+  · 중앙       = 거친 바위 언덕 절벽(통행 불가) — 적은 이 절벽을 끼고 돌아 내려온다
+  · 오른쪽·아래 = 바위 절벽을 감싸는 L자형 보라색 우주 플랫폼 입구/방어선(바깥은 우주)
+      · 플랫폼 위쪽 끝(열 26~28, 행 6~9)이 3칸 폭 '입구' — 여기가 승부처
+      · 플랫폼 왼쪽 끝(열 12~15, 행 19~21)에 아군 본부(코어, HP 1000)
+  · 유닛은 격자에 고정되지 않고 자유 좌표로 이동한다. 상점 카드를 누르면 시민을 내고
+    내 플랫폼 소환 지점에 즉시 소환되어, 드래그/우클릭 이동·홀드(H)로 몸으로 입구를 막는다.
+  · 하이 템플러는 에너지(0~250)로 사이오닉 스톰(75)을 직접(T+바닥) 또는 자동으로 시전,
+    메딕은 사거리 내 부상한 아군을 지속 치료한다.
+  · 각 라운드는 제한 시간(타이머)이 있고, 시간 종료까지 버텨내거나 적을 전멸시키면 돌파.
 
-좌표계: 타일 단위 (gx, gy). 유닛 중심 = (gx + 0.5, gy + 0.5).
+좌표계: 타일 단위의 연속 실수 좌표 (x, y). 타일 (tx, ty) = [tx, tx+1) × [ty, ty+1).
 """
+import heapq
 import math
 import os
 import random
@@ -19,81 +24,110 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections import deque
 
 TILE = 32
+BW, BH = 32, 24
 WAVE_MAX = 20
 TICK = 1.0 / 30
 BASE_IN = os.path.dirname(os.path.abspath(__file__))
 
 # ---------------------------------------------------------------------------
-# 기지 지형 (32×24) — 우주 플랫폼 타일셋
-#   '#' 우주 절벽(우주 공간 + 플랫폼 벽면, 통행 불가)
-#   'G' 진입로 흙길(바깥 — 적 스폰·행군 전용, 배치 불가)
-#   'P' 기지 안뜰/입구 플랫폼 바닥(적 통행 가능 · 아군 배치 가능)
-#   'R' 바위 언덕(통행 불가)   'C' 기지 본부(코어, 통행 불가)
-# 위쪽(행 0~3) 흙길 → 좁은 입구(행 4~6, 열 14~16 = 3칸 폭) → 안뜰(행 7~22, 열 4~27)
-# → 아래쪽 본부(행 20~22, 열 13~16)
+# 지형 (32×24) — 원작 스크린샷 구도
+#   '#' 우주(통행 불가)      'G' 흙 언덕(통행 가능)     'P' 보라 우주 플랫폼(통행 가능)
+#   'R' 바위 절벽(통행 불가) 'C' 아군 본부(코어 — 적의 공격 목표)
+#
+#   행 0~5   : 가로 전체(열 0~28) 흙 언덕 — 적 스폰 구역
+#   행 6~9   : 열 0~10 흙 / 열 11~25 바위 절벽 / 열 26~28 보라 플랫폼 '입구'(3칸 폭)
+#   행 10~16 : 열 0~10 흙 / 열 11~21 바위 절벽 / 열 22~28 보라 플랫폼
+#   행 17~21 : 열 0~10 바위 / 열 11~28 보라 플랫폼(아래쪽 L 다리)
+#   행 22~23 : 우주
+#   열 29~31 : 우주
 # ---------------------------------------------------------------------------
-BW, BH = 32, 24
-ROCK_VARIANTS = [
-    [(19, 9, 24, 13), (6, 11, 8, 12), (20, 16, 22, 17)],      # 1·4번 기지 — 오른쪽 큰 바위
-    [(5, 9, 10, 13), (19, 11, 21, 12), (19, 16, 24, 17)],      # 2·5번 기지 — 왼쪽 큰 바위
-    [(11, 9, 13, 11), (19, 9, 24, 12), (6, 16, 8, 17)],        # 3·6번 기지 — 중앙 상단 바위
-]
-
-
-def make_layout(variant=0):
+def make_layout():
     g = [['#'] * BW for _ in range(BH)]
-    for y in range(0, 4):
-        for x in range(BW):
+    # 위쪽 흙 언덕 (행 0~5, 열 0~28)
+    for y in range(0, 6):
+        for x in range(0, 29):
             g[y][x] = 'G'
-    for y in range(4, 7):
-        for x in range(14, 17):
+    # 행 6~9 : 왼쪽 흙 | 중앙 바위 절벽(+어깨) | 입구 3칸 플랫폼
+    for y in range(6, 10):
+        for x in range(0, 11):
+            g[y][x] = 'G'
+        for x in range(11, 26):
+            g[y][x] = 'R'
+        for x in range(26, 29):
             g[y][x] = 'P'
-    for y in range(7, 23):
-        for x in range(4, 28):
+    # 행 10~16 : 왼쪽 흙 | 중앙 바위 절벽 | 오른쪽 세로 플랫폼
+    for y in range(10, 17):
+        for x in range(0, 11):
+            g[y][x] = 'G'
+        for x in range(11, 22):
+            g[y][x] = 'R'
+        for x in range(22, 29):
             g[y][x] = 'P'
-    for y in range(20, 23):
-        for x in range(13, 17):
+    # 행 17~21 : 왼쪽 바위 | 아래쪽 가로 플랫폼
+    for y in range(17, 22):
+        for x in range(0, 11):
+            g[y][x] = 'R'
+        for x in range(11, 29):
+            g[y][x] = 'P'
+    # 본부(코어) 4×3 — 아래쪽 플랫폼 왼쪽 끝 (열 12~15, 행 19~21)
+    for y in range(19, 22):
+        for x in range(12, 16):
             g[y][x] = 'C'
-    for (x0, y0, x1, y1) in ROCK_VARIANTS[variant % len(ROCK_VARIANTS)]:
-        for y in range(y0, y1 + 1):
-            for x in range(x0, x1 + 1):
-                if g[y][x] == 'P':
-                    g[y][x] = 'R'
     return [''.join(r) for r in g]
 
 
-LAYOUTS = [make_layout(i) for i in range(3)]
+LAYOUT = make_layout()
+LAYOUTS = [LAYOUT, LAYOUT, LAYOUT]          # 원작처럼 모든 기지가 같은 언덕 지형
 LAYOUT_STRS = ['/'.join(L) for L in LAYOUTS]
+
+CORE_RECT = (12.0, 19.0, 16.0, 22.0)        # 코어 AABB (타일 단위)
+SUMMON = (25.0, 12.0)                       # 아군 소환 지점(플랫폼 세로 구간 위쪽)
+SUMMON_R = 2.2
 
 
 def walkable(layout, x, y):
     return 0 <= x < BW and 0 <= y < BH and layout[y][x] in 'GPC'
 
 
+def ally_walkable(layout, x, y):
+    return 0 <= x < BW and 0 <= y < BH and layout[y][x] in 'GP'
+
+
 def placeable(layout, x, y):
-    return 0 <= x < BW and 0 <= y < BH and layout[y][x] == 'P'
+    """아군이 설 수 있는 칸 (호환용 — 흙·플랫폼)."""
+    return ally_walkable(layout, x, y)
+
+
+DIRS8 = [(1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0),
+         (1, 1, 1.4142), (1, -1, 1.4142), (-1, 1, 1.4142), (-1, -1, 1.4142)]
 
 
 def build_flow(layout):
-    """코어('C') 로부터의 BFS — 모든 통행 타일의 '다음에 갈 타일'과 코어까지 거리."""
+    """코어('C') 로부터 8방향 다익스트라 — 모든 통행 타일의 '다음에 갈 타일'과 코어까지 거리."""
     flow, dist = {}, {}
-    dq = deque()
+    h = []
     for y in range(BH):
         for x in range(BW):
             if layout[y][x] == 'C':
-                dist[(x, y)] = 0
-                dq.append((x, y))
-    while dq:
-        x, y = dq.popleft()
-        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                dist[(x, y)] = 0.0
+                heapq.heappush(h, (0.0, x, y))
+    while h:
+        d, x, y = heapq.heappop(h)
+        if d > dist.get((x, y), 1e9) + 1e-9:
+            continue
+        for dx, dy, c in DIRS8:
             nx, ny = x + dx, y + dy
-            if walkable(layout, nx, ny) and (nx, ny) not in dist:
-                dist[(nx, ny)] = dist[(x, y)] + 1
+            if not walkable(layout, nx, ny):
+                continue
+            if dx and dy and (not walkable(layout, x + dx, y) or not walkable(layout, x, y + dy)):
+                continue                     # 모서리 끼어들기 금지
+            nd = d + c
+            if nd < dist.get((nx, ny), 1e9):
+                dist[(nx, ny)] = nd
                 flow[(nx, ny)] = (x, y)
-                dq.append((nx, ny))
+                heapq.heappush(h, (nd, nx, ny))
     return flow, dist
 
 
@@ -104,63 +138,68 @@ for _L in LAYOUTS:
     DISTS.append(_d)
 
 CORE_TILES = [[(x, y) for y in range(BH) for x in range(BW) if L[y][x] == 'C'] for L in LAYOUTS]
-SPAWN_X = [13.5, 14.5, 15.5, 16.5, 14.5, 13.5, 16.5, 15.5]
-PLACE_TILES = [[(x, y) for y in range(BH) for x in range(BW) if L[y][x] == 'P'] for L in LAYOUTS]
+
+# 적 스폰 지점 — 위쪽 흙 언덕 가장자리 + 왼쪽 흙 언덕 위쪽
+SPAWN_POINTS = ([(x, 0.45) for x in (3.5, 6.5, 9.5, 12.5, 15.5, 18.5, 21.5, 24.5, 26.5)]
+                + [(0.45, y) for y in (2.5, 5.5, 8.5)])
 
 BASE_HP = 1000
 
 # ---------------------------------------------------------------------------
-# 아군 유닛 · 건물 (골라서 배치하는 상점 목록)
+# 아군 유닛 · 건물 (상점 — 골라서 소환)
 #   tier 1 = 처음부터 / tier 2 = Level 3 / tier 3 = Level 6 부터 해금
+#   spd = 이동 속도(타일/초) · rad = 충돌 반지름(타일)
 # ---------------------------------------------------------------------------
 ALLY_DEFS = {
     # ---- Tier 1
-    'marine':    dict(name='마린', cost=1, tier=1, hp=45, sh=0, dmg=7, cd=0.55, rng=5.0, kind='single', vis='bullet', spr='marine', sc=0.95,
+    'marine':    dict(name='마린', cost=1, tier=1, hp=45, sh=0, dmg=7, cd=0.55, rng=5.0, kind='single', vis='bullet', spr='marine', sc=0.95, spd=1.9, rad=0.30,
                       desc='기본 소총병. 값싸게 줄서서 사격'),
-    'zealot':    dict(name='질럿', cost=1, tier=1, hp=95, sh=60, dmg=14, cd=0.85, rng=1.25, kind='single', vis='melee', spr='zealot', sc=1.05,
-                      desc='앞줄 근접 탱커 — 입구를 몸으로 막는다'),
-    'firebat':   dict(name='파이어뱃', cost=2, tier=1, hp=55, sh=0, dmg=12, cd=0.5, rng=2.3, kind='flame', splash=2.3, vis='flame', spr='firebat', sc=1.0,
-                      desc='화염 방사 광역 — 저글링·공생충 물량 학살'),
-    'hydralisk': dict(name='히드라', cost=2, tier=1, hp=70, sh=0, dmg=11, cd=0.6, rng=5.5, kind='single', vis='spine', spr='hydralisk', sc=1.05,
+    'zealot':    dict(name='질럿', cost=1, tier=1, hp=95, sh=60, dmg=14, cd=0.85, rng=1.25, kind='single', vis='melee', spr='zealot', sc=1.05, spd=2.3, rad=0.34,
+                      desc='앞줄 근접 탱커 — 몸으로 입구를 막는다 (홀드 H)'),
+    'firebat':   dict(name='파이어뱃', cost=2, tier=1, hp=55, sh=0, dmg=12, cd=0.5, rng=2.3, kind='flame', splash=2.3, vis='flame', spr='firebat', sc=1.0, spd=2.1, rad=0.32,
+                      desc='화염 방사 광역 — 좁은 입구의 물량 학살'),
+    'hydralisk': dict(name='히드라', cost=2, tier=1, hp=70, sh=0, dmg=11, cd=0.6, rng=5.5, kind='single', vis='spine', spr='hydralisk', sc=1.05, spd=2.0, rad=0.34,
                       desc='중거리 원거리 딜러'),
-    'vulture':   dict(name='벌쳐', cost=2, tier=1, hp=55, sh=0, dmg=15, cd=0.6, rng=5.0, kind='single', vis='bullet', spr='vulture', sc=1.05,
+    'vulture':   dict(name='벌쳐', cost=2, tier=1, hp=55, sh=0, dmg=15, cd=0.6, rng=5.0, kind='single', vis='bullet', spr='vulture', sc=1.05, spd=3.0, rad=0.36,
                       desc='기동력 좋은 경차량 사격'),
-    'pylon':     dict(name='수정 파일런', cost=2, tier=1, hp=280, sh=0, dmg=0, cd=1.0, rng=0, kind='wall', vis='', spr='bld_pylon', sc=2.3, bld=True,
-                      desc='공격은 없지만 단단한 길막 벽 — 좁은 입구를 틀어막는다'),
+    'pylon':     dict(name='수정 파일런', cost=2, tier=1, hp=280, sh=0, dmg=0, cd=1.0, rng=0, kind='wall', vis='', spr='bld_pylon', sc=2.3, spd=0.0, rad=0.46, bld=True,
+                      desc='공격 없음 · 단단한 길막 건물 (소환 지점에 고정)'),
     # ---- Tier 2 (Level 3 해금)
-    'dragoon':   dict(name='드라군', cost=3, tier=2, hp=110, sh=80, dmg=21, cd=0.9, rng=5.5, kind='single', vis='beam', spr='dragoon', sc=1.1,
+    'dragoon':   dict(name='드라군', cost=3, tier=2, hp=110, sh=80, dmg=21, cd=0.9, rng=5.5, kind='single', vis='beam', spr='dragoon', sc=1.1, spd=1.9, rad=0.36,
                       desc='단단한 원거리 주력'),
-    'goliath':   dict(name='골리앗', cost=3, tier=2, hp=125, sh=0, dmg=15, cd=0.45, rng=6.0, kind='single', vis='shell', spr='goliath', sc=1.15,
+    'goliath':   dict(name='골리앗', cost=3, tier=2, hp=125, sh=0, dmg=15, cd=0.45, rng=6.0, kind='single', vis='shell', spr='goliath', sc=1.15, spd=1.8, rad=0.38,
                       desc='고연사 기계 보병'),
-    'hightemplar': dict(name='하이 템플러', cost=4, tier=2, hp=60, sh=60, dmg=0, cd=0.8, rng=7.0, kind='storm', vis='storm', spr='hightemplar', sc=1.05,
-                        storm_dmg=30, storm_cd=5.0, storm_r=2.0, storm_dur=3.0,
-                        desc='사이오닉 스톰 — 방어 무시 광역 지속 피해'),
-    'lurker':    dict(name='러커', cost=4, tier=2, hp=110, sh=0, dmg=22, cd=1.3, rng=6.0, kind='line', vis='spine', spr='lurker', sc=1.15,
+    'medic':     dict(name='메딕', cost=2, tier=2, hp=60, sh=0, dmg=0, cd=1.0, rng=4.2, kind='heal', heal=16.0, vis='heal', spr='medic', sc=1.0, spd=2.1, rad=0.30,
+                      desc='치료 지원 — 사거리 내 부상한 아군을 지속 회복'),
+    'hightemplar': dict(name='하이 템플러', cost=4, tier=2, hp=60, sh=60, dmg=0, cd=0.8, rng=8.0, kind='storm', vis='storm', spr='hightemplar', sc=1.05, spd=1.7, rad=0.32,
+                        storm_dmg=30, storm_r=2.0, storm_dur=3.0, storm_cost=75, cast_rng=8.0, men=250, regen=5.0,
+                        desc='사이오닉 스톰 — T+바닥 직접 시전 / 자동 스톰 (에너지 75)'),
+    'lurker':    dict(name='러커', cost=4, tier=2, hp=110, sh=0, dmg=22, cd=1.3, rng=6.0, kind='line', vis='spine', spr='lurker', sc=1.15, spd=1.5, rad=0.38,
                       desc='관통 가시 — 일직선 위 적들을 꿰뚫는다'),
-    'reaver':    dict(name='리버', cost=4, tier=2, hp=125, sh=80, dmg=44, cd=2.2, rng=6.5, kind='splash', splash=1.7, vis='shell', spr='reaver', sc=1.2,
+    'reaver':    dict(name='리버', cost=4, tier=2, hp=125, sh=80, dmg=44, cd=2.2, rng=6.5, kind='splash', splash=1.7, vis='shell', spr='reaver', sc=1.2, spd=1.2, rad=0.42,
                       desc='스카라브 포격 — 넓은 범위 폭발'),
-    'tank':      dict(name='시즈 탱크', cost=5, tier=2, hp=140, sh=0, dmg=52, cd=2.1, rng=8.0, kind='splash', splash=1.25, vis='shell', spr='siegetank', sc=1.25,
+    'tank':      dict(name='시즈 탱크', cost=5, tier=2, hp=140, sh=0, dmg=52, cd=2.1, rng=8.0, kind='splash', splash=1.25, vis='shell', spr='siegetank', sc=1.25, spd=1.2, rad=0.42,
                       desc='최장 사거리 포격 — 뒤에서 안전하게 쏜다'),
-    'ghost':     dict(name='고스트', cost=4, tier=2, hp=70, sh=0, dmg=42, cd=1.3, rng=7.5, kind='single', vis='beam', spr='ghost', sc=1.05,
+    'ghost':     dict(name='고스트', cost=4, tier=2, hp=70, sh=0, dmg=42, cd=1.3, rng=7.5, kind='single', vis='beam', spr='ghost', sc=1.05, spd=1.9, rad=0.30,
                       desc='장거리 저격 — 단일 고피해'),
-    'bunker':    dict(name='벙커', cost=3, tier=2, hp=420, sh=0, dmg=10, cd=0.5, rng=5.0, kind='single', vis='bullet', spr='bld_armory', sc=2.1, bld=True,
-                      desc='입구를 막으면서 사격까지 하는 방어 건물'),
+    'bunker':    dict(name='벙커', cost=3, tier=2, hp=420, sh=0, dmg=10, cd=0.5, rng=5.0, kind='single', vis='bullet', spr='bld_armory', sc=2.1, spd=0.0, rad=0.46, bld=True,
+                      desc='소환 지점에 고정되어 막으면서 사격하는 방어 건물'),
     # ---- Tier 3 (Level 6 해금)
-    'archon':    dict(name='아콘', cost=6, tier=3, hp=200, sh=150, dmg=30, cd=1.05, rng=4.5, kind='splash', splash=1.5, vis='bolt', spr='archon', sc=1.2,
+    'archon':    dict(name='아콘', cost=6, tier=3, hp=200, sh=150, dmg=30, cd=1.05, rng=4.5, kind='splash', splash=1.5, vis='bolt', spr='archon', sc=1.2, spd=2.0, rad=0.40,
                       desc='광역 사이오닉 폭발'),
-    'darktemplar': dict(name='다크 템플러', cost=5, tier=3, hp=90, sh=80, dmg=46, cd=0.9, rng=1.25, kind='single', vis='melee', spr='darktemplar', sc=1.05,
+    'darktemplar': dict(name='다크 템플러', cost=5, tier=3, hp=90, sh=80, dmg=46, cd=0.9, rng=1.25, kind='single', vis='melee', spr='darktemplar', sc=1.05, spd=2.6, rad=0.32,
                         desc='초고화력 근접 암살자'),
-    'ultralisk': dict(name='울트라리스크', cost=6, tier=3, hp=430, sh=0, dmg=34, cd=0.9, rng=1.35, kind='splash', splash=1.1, vis='melee', spr='ultralisk', sc=1.2,
-                      desc='거대 근접 탱커 — 베기 광역'),
-    'mutalisk':  dict(name='뮤탈리스크', cost=6, tier=3, hp=110, sh=0, dmg=15, cd=0.6, rng=6.0, kind='bounce', vis='bolt', spr='mutalisk', sc=1.05,
+    'ultralisk': dict(name='울트라리스크', cost=6, tier=3, hp=430, sh=0, dmg=34, cd=0.9, rng=1.35, kind='splash', splash=1.1, vis='melee', spr='ultralisk', sc=1.2, spd=2.2, rad=0.46,
+                      desc='거대 근접 탱커 — 한 몸으로 입구를 막는 베기 광역'),
+    'mutalisk':  dict(name='뮤탈리스크', cost=6, tier=3, hp=110, sh=0, dmg=15, cd=0.6, rng=6.0, kind='bounce', vis='bolt', spr='mutalisk', sc=1.05, spd=3.2, rad=0.34,
                       desc='3연속 튕기는 공격'),
-    'guardian':  dict(name='가디언', cost=7, tier=3, hp=175, sh=0, dmg=38, cd=1.8, rng=9.0, kind='splash', splash=1.2, vis='shell', spr='guardian', sc=1.2,
+    'guardian':  dict(name='가디언', cost=7, tier=3, hp=175, sh=0, dmg=38, cd=1.8, rng=9.0, kind='splash', splash=1.2, vis='shell', spr='guardian', sc=1.2, spd=1.4, rad=0.42,
                       desc='초장거리 폭격 비행체'),
-    'kerrigan':  dict(name='사라 케리건', cost=7, tier=3, hp=260, sh=150, dmg=42, cd=0.7, rng=5.5, kind='splash', splash=1.0, vis='bolt', spr='kerrigan', sc=1.15,
+    'kerrigan':  dict(name='사라 케리건', cost=7, tier=3, hp=260, sh=150, dmg=42, cd=0.7, rng=5.5, kind='splash', splash=1.0, vis='bolt', spr='kerrigan', sc=1.15, spd=2.4, rad=0.36,
                       desc='영웅 — 강력한 광역 사이오닉'),
-    'rayner':    dict(name='짐 레이너', cost=8, tier=3, hp=320, sh=100, dmg=30, cd=0.45, rng=7.0, kind='single', vis='bullet', spr='rayner', sc=1.2,
+    'rayner':    dict(name='짐 레이너', cost=8, tier=3, hp=320, sh=100, dmg=30, cd=0.45, rng=7.0, kind='single', vis='bullet', spr='rayner', sc=1.2, spd=2.2, rad=0.34,
                       desc='영웅 — 장거리 고연사'),
-    'battlecruiser': dict(name='배틀크루저', cost=9, tier=3, hp=440, sh=200, dmg=34, cd=0.5, rng=7.5, kind='splash', splash=0.9, vis='beam', spr='battlecruiser', sc=1.3,
+    'battlecruiser': dict(name='배틀크루저', cost=9, tier=3, hp=440, sh=200, dmg=34, cd=0.5, rng=7.5, kind='splash', splash=0.9, vis='beam', spr='battlecruiser', sc=1.3, spd=1.5, rad=0.48,
                           desc='최종 테란 함선 — 맷집·화력 모두 최상'),
 }
 
@@ -168,53 +207,53 @@ ALLY_DEFS = {
 # 적 유닛
 # ---------------------------------------------------------------------------
 ENEMY_DEFS = {
-    'broodling':  dict(name='공생충', hp=22, sh=0, atk=4, cd=0.6, rng=1.15, spd=2.2, gold=0.05, spr='zergling', sc=0.72, anim=True, vis='melee'),
-    'zergling':   dict(name='저글링', hp=34, sh=0, atk=6, cd=0.65, rng=1.15, spd=1.9, gold=0.05, spr='zergling', sc=0.86, anim=True, vis='melee'),
-    'hydralisk':  dict(name='히드라', hp=65, sh=0, atk=9, cd=0.9, rng=3.0, spd=1.15, gold=0.10, spr='hydralisk', sc=0.95, anim=False, vis='spine'),
-    'marine':     dict(name='해병', hp=45, sh=0, atk=7, cd=0.6, rng=3.0, spd=1.35, gold=0.07, spr='marine', sc=0.9, anim=False, vis='bullet'),
-    'firebat':    dict(name='화염방사병', hp=70, sh=0, atk=9, cd=0.7, rng=2.0, spd=1.3, gold=0.10, spr='firebat', sc=0.95, anim=False, vis='flame'),
-    'vulture':    dict(name='벌쳐', hp=55, sh=0, atk=10, cd=0.65, rng=3.0, spd=1.9, gold=0.10, spr='vulture', sc=1.0, anim=False, vis='bullet'),
-    'zealot':     dict(name='질럿', hp=90, sh=50, atk=14, cd=0.85, rng=1.2, spd=1.45, gold=0.14, spr='zealot', sc=1.0, anim=False, vis='melee'),
-    'dragoon':    dict(name='드라군', hp=95, sh=60, atk=18, cd=1.1, rng=3.4, spd=1.15, gold=0.18, spr='dragoon', sc=1.05, anim=False, vis='beam'),
-    'goliath':    dict(name='골리앗', hp=110, sh=0, atk=15, cd=0.7, rng=3.6, spd=1.15, gold=0.18, spr='goliath', sc=1.05, anim=True, vis='shell'),
-    'tank':       dict(name='시즈탱크', hp=140, sh=0, atk=34, cd=1.9, rng=4.2, spd=0.85, gold=0.30, spr='siegetank', sc=1.1, anim=False, vis='shell', splash=1.1),
-    'ghost':      dict(name='고스트', hp=70, sh=0, atk=22, cd=1.15, rng=4.0, spd=1.25, gold=0.22, spr='ghost', sc=0.95, anim=False, vis='beam'),
-    'lurker':     dict(name='러커', hp=120, sh=0, atk=20, cd=1.3, rng=3.2, spd=1.0, gold=0.25, spr='lurker', sc=1.05, anim=False, vis='spine'),
-    'reaver':     dict(name='리버', hp=140, sh=0, atk=40, cd=2.1, rng=3.8, spd=0.8, gold=0.35, spr='reaver', sc=1.1, anim=False, vis='shell', splash=1.4),
-    'mutalisk':   dict(name='뮤탈리스크', hp=85, sh=0, atk=13, cd=0.8, rng=3.0, spd=2.0, gold=0.16, spr='mutalisk', sc=1.0, anim=False, vis='bolt'),
-    'guardian':   dict(name='가디언', hp=170, sh=0, atk=34, cd=1.9, rng=4.2, spd=0.8, gold=0.35, spr='guardian', sc=1.05, anim=False, vis='shell', splash=1.1),
-    'scourge':    dict(name='스커지', hp=24, sh=0, atk=26, cd=1.0, rng=1.2, spd=2.5, gold=0.08, spr='scourge', sc=0.85, anim=False, vis='melee'),
-    'darktemplar': dict(name='다크 템플러', hp=80, sh=60, atk=28, cd=1.0, rng=1.2, spd=1.65, gold=0.25, spr='darktemplar', sc=1.0, anim=True, vis='melee'),
-    'archon':     dict(name='아콘', hp=180, sh=100, atk=22, cd=0.95, rng=3.0, spd=1.2, gold=0.40, spr='archon', sc=1.1, anim=False, vis='bolt', splash=0.9),
-    'ultralisk':  dict(name='울트라리스크', hp=380, sh=0, atk=30, cd=1.0, rng=1.25, spd=1.25, gold=0.60, spr='ultralisk', sc=1.15, anim=True, vis='melee'),
-    'battlecruiser': dict(name='배틀크루저', hp=520, sh=0, atk=26, cd=0.8, rng=3.6, spd=0.8, gold=1.20, spr='battlecruiser', sc=1.2, anim=False, vis='beam'),
-    'torrasque':  dict(name='토라스크', hp=800, sh=0, atk=42, cd=1.0, rng=1.3, spd=1.2, gold=2.0, spr='torrasque', sc=1.3, anim=True, vis='melee', boss=True),
-    'kerrigan':   dict(name='사라 케리건', hp=1200, sh=0, atk=46, cd=0.85, rng=3.2, spd=1.25, gold=3.0, spr='kerrigan', sc=1.2, anim=False, vis='bolt', boss=True, splash=1.0),
-    'rayner':     dict(name='짐 레이너', hp=2400, sh=0, atk=55, cd=0.75, rng=3.8, spd=1.15, gold=5.0, spr='rayner', sc=1.3, anim=False, vis='bullet', boss=True),
+    'broodling':  dict(name='공생충', hp=22, sh=0, atk=4, cd=0.6, rng=1.15, spd=3.3, gold=0.05, spr='zergling', sc=0.72, rad=0.22, anim=True, vis='melee'),
+    'zergling':   dict(name='저글링', hp=34, sh=0, atk=6, cd=0.65, rng=1.15, spd=2.9, gold=0.05, spr='zergling', sc=0.86, rad=0.26, anim=True, vis='melee'),
+    'hydralisk':  dict(name='히드라', hp=65, sh=0, atk=9, cd=0.9, rng=3.0, spd=1.8, gold=0.10, spr='hydralisk', sc=0.95, rad=0.28, anim=False, vis='spine'),
+    'marine':     dict(name='해병', hp=45, sh=0, atk=7, cd=0.6, rng=3.0, spd=2.1, gold=0.07, spr='marine', sc=0.9, rad=0.26, anim=False, vis='bullet'),
+    'firebat':    dict(name='화염방사병', hp=70, sh=0, atk=9, cd=0.7, rng=2.0, spd=2.0, gold=0.10, spr='firebat', sc=0.95, rad=0.28, anim=False, vis='flame'),
+    'vulture':    dict(name='벌쳐', hp=55, sh=0, atk=10, cd=0.65, rng=3.0, spd=2.9, gold=0.10, spr='vulture', sc=1.0, rad=0.30, anim=False, vis='bullet'),
+    'zealot':     dict(name='질럿', hp=90, sh=50, atk=14, cd=0.85, rng=1.2, spd=2.2, gold=0.14, spr='zealot', sc=1.0, rad=0.30, anim=False, vis='melee'),
+    'dragoon':    dict(name='드라군', hp=95, sh=60, atk=18, cd=1.1, rng=3.4, spd=1.8, gold=0.18, spr='dragoon', sc=1.05, rad=0.32, anim=False, vis='beam'),
+    'goliath':    dict(name='골리앗', hp=110, sh=0, atk=15, cd=0.7, rng=3.6, spd=1.8, gold=0.18, spr='goliath', sc=1.05, rad=0.32, anim=True, vis='shell'),
+    'tank':       dict(name='시즈탱크', hp=140, sh=0, atk=34, cd=1.9, rng=4.2, spd=1.3, gold=0.30, spr='siegetank', sc=1.1, rad=0.36, anim=False, vis='shell', splash=1.1),
+    'ghost':      dict(name='고스트', hp=70, sh=0, atk=22, cd=1.15, rng=4.0, spd=1.9, gold=0.22, spr='ghost', sc=0.95, rad=0.26, anim=False, vis='beam'),
+    'lurker':     dict(name='러커', hp=120, sh=0, atk=20, cd=1.3, rng=3.2, spd=1.5, gold=0.25, spr='lurker', sc=1.05, rad=0.34, anim=False, vis='spine'),
+    'reaver':     dict(name='리버', hp=140, sh=0, atk=40, cd=2.1, rng=3.8, spd=1.2, gold=0.35, spr='reaver', sc=1.1, rad=0.38, anim=False, vis='shell', splash=1.4),
+    'mutalisk':   dict(name='뮤탈리스크', hp=85, sh=0, atk=13, cd=0.8, rng=3.0, spd=3.0, gold=0.16, spr='mutalisk', sc=1.0, rad=0.30, anim=False, vis='bolt'),
+    'guardian':   dict(name='가디언', hp=170, sh=0, atk=34, cd=1.9, rng=4.2, spd=1.2, gold=0.35, spr='guardian', sc=1.05, rad=0.38, anim=False, vis='shell', splash=1.1),
+    'scourge':    dict(name='스커지', hp=24, sh=0, atk=26, cd=1.0, rng=1.2, spd=3.6, gold=0.08, spr='scourge', sc=0.85, rad=0.24, anim=False, vis='melee'),
+    'darktemplar': dict(name='다크 템플러', hp=80, sh=60, atk=28, cd=1.0, rng=1.2, spd=2.5, gold=0.25, spr='darktemplar', sc=1.0, rad=0.30, anim=True, vis='melee'),
+    'archon':     dict(name='아콘', hp=180, sh=100, atk=22, cd=0.95, rng=3.0, spd=1.8, gold=0.40, spr='archon', sc=1.1, rad=0.36, anim=False, vis='bolt', splash=0.9),
+    'ultralisk':  dict(name='울트라리스크', hp=380, sh=0, atk=30, cd=1.0, rng=1.25, spd=1.9, gold=0.60, spr='ultralisk', sc=1.15, rad=0.42, anim=True, vis='melee'),
+    'battlecruiser': dict(name='배틀크루저', hp=520, sh=0, atk=26, cd=0.8, rng=3.6, spd=1.2, gold=1.20, spr='battlecruiser', sc=1.2, rad=0.46, anim=False, vis='beam'),
+    'torrasque':  dict(name='토라스크', hp=800, sh=0, atk=42, cd=1.0, rng=1.3, spd=1.8, gold=2.0, spr='torrasque', sc=1.3, rad=0.48, anim=True, vis='melee', boss=True),
+    'kerrigan':   dict(name='사라 케리건', hp=1200, sh=0, atk=46, cd=0.85, rng=3.2, spd=1.9, gold=3.0, spr='kerrigan', sc=1.2, rad=0.42, anim=False, vis='bolt', boss=True, splash=1.0),
+    'rayner':     dict(name='짐 레이너', hp=2400, sh=0, atk=55, cd=0.75, rng=3.8, spd=1.7, gold=5.0, spr='rayner', sc=1.3, rad=0.44, anim=False, vis='bullet', boss=True),
 }
 
-# 라운드 구성 — (적 key, 마릿수, 스폰 간격(초), 시작 지연(초))
+# 라운드 구성 — (적 key, 마릿수, 스폰 간격(초), 시작 지연(초)) · limit = 라운드 제한 시간(초)
 WAVES = [
-    dict(name='저글링 물량',      g=[('zergling', 16, 0.55, 0)]),
-    dict(name='공생충 습격',      g=[('broodling', 22, 0.42, 0)]),
-    dict(name='저글링·히드라',    g=[('zergling', 18, 0.50, 0), ('hydralisk', 8, 0.9, 6)]),
-    dict(name='질럿 돌격대',      g=[('zealot', 11, 1.0, 0)]),
-    dict(name='해병·화염방사',    g=[('marine', 14, 0.6, 0), ('firebat', 10, 0.9, 5)]),
-    dict(name='벌쳐 기습',        g=[('vulture', 14, 0.7, 0), ('marine', 12, 0.6, 6)]),
-    dict(name='히드라 사격대',    g=[('hydralisk', 24, 0.55, 0)]),
-    dict(name='드라군·질럿',      g=[('dragoon', 15, 0.85, 0), ('zealot', 15, 0.8, 5)]),
-    dict(name='골리앗·탱크',      g=[('goliath', 15, 0.85, 0), ('tank', 8, 1.9, 6)]),
-    dict(name='BOSS 토라스크',    g=[('torrasque', 2, 4.0, 0), ('zergling', 26, 0.45, 3)], boss=True),
-    dict(name='저글링·러커',      g=[('zergling', 44, 0.35, 0), ('lurker', 8, 1.4, 8)]),
-    dict(name='고스트 저격대',    g=[('ghost', 15, 0.95, 0), ('marine', 22, 0.5, 3)]),
-    dict(name='뮤탈·가디언',      g=[('mutalisk', 18, 0.7, 0), ('guardian', 8, 1.8, 7)]),
-    dict(name='다크 템플러',      g=[('darktemplar', 15, 0.95, 0), ('zealot', 15, 0.8, 5)]),
-    dict(name='아콘·드라군',      g=[('archon', 10, 1.4, 0), ('dragoon', 15, 0.8, 5)]),
-    dict(name='리버·스커지',      g=[('reaver', 9, 1.8, 0), ('scourge', 28, 0.42, 4)]),
-    dict(name='울트라·저글링',    g=[('ultralisk', 10, 1.6, 0), ('zergling', 36, 0.4, 4)]),
-    dict(name='배틀크루저 함대',  g=[('battlecruiser', 8, 1.9, 0), ('goliath', 13, 0.85, 5)]),
-    dict(name='BOSS 사라 케리건', g=[('kerrigan', 1, 5.0, 0), ('hydralisk', 22, 0.55, 3), ('ultralisk', 5, 2.2, 12)], boss=True),
-    dict(name='FINAL 짐 레이너',  g=[('rayner', 1, 6.0, 0), ('marine', 22, 0.5, 4), ('firebat', 14, 0.75, 8), ('battlecruiser', 4, 2.8, 14)], boss=True),
+    dict(name='저글링 물량',      limit=40, g=[('zergling', 16, 0.55, 0)]),
+    dict(name='공생충 습격',      limit=40, g=[('broodling', 22, 0.42, 0)]),
+    dict(name='저글링·히드라',    limit=45, g=[('zergling', 18, 0.50, 0), ('hydralisk', 8, 0.9, 6)]),
+    dict(name='질럿 돌격대',      limit=45, g=[('zealot', 11, 1.0, 0)]),
+    dict(name='해병·화염방사',    limit=50, g=[('marine', 14, 0.6, 0), ('firebat', 10, 0.9, 5)]),
+    dict(name='벌쳐 기습',        limit=50, g=[('vulture', 14, 0.7, 0), ('marine', 12, 0.6, 6)]),
+    dict(name='히드라 사격대',    limit=55, g=[('hydralisk', 24, 0.55, 0)]),
+    dict(name='드라군·질럿',      limit=55, g=[('dragoon', 15, 0.85, 0), ('zealot', 15, 0.8, 5)]),
+    dict(name='골리앗·탱크',      limit=60, g=[('goliath', 15, 0.85, 0), ('tank', 8, 1.9, 6)]),
+    dict(name='BOSS 토라스크',    limit=70, g=[('torrasque', 2, 4.0, 0), ('zergling', 26, 0.45, 3)], boss=True),
+    dict(name='저글링·러커',      limit=60, g=[('zergling', 44, 0.35, 0), ('lurker', 8, 1.4, 8)]),
+    dict(name='고스트 저격대',    limit=65, g=[('ghost', 15, 0.95, 0), ('marine', 22, 0.5, 3)]),
+    dict(name='뮤탈·가디언',      limit=65, g=[('mutalisk', 18, 0.7, 0), ('guardian', 8, 1.8, 7)]),
+    dict(name='다크 템플러',      limit=70, g=[('darktemplar', 15, 0.95, 0), ('zealot', 15, 0.8, 5)]),
+    dict(name='아콘·드라군',      limit=75, g=[('archon', 10, 1.4, 0), ('dragoon', 15, 0.8, 5)]),
+    dict(name='리버·스커지',      limit=75, g=[('reaver', 9, 1.8, 0), ('scourge', 28, 0.42, 4)]),
+    dict(name='울트라·저글링',    limit=80, g=[('ultralisk', 10, 1.6, 0), ('zergling', 36, 0.4, 4)]),
+    dict(name='배틀크루저 함대',  limit=85, g=[('battlecruiser', 8, 1.9, 0), ('goliath', 13, 0.85, 5)]),
+    dict(name='BOSS 사라 케리건', limit=95, g=[('kerrigan', 1, 5.0, 0), ('hydralisk', 22, 0.55, 3), ('ultralisk', 5, 2.2, 12)], boss=True),
+    dict(name='FINAL 짐 레이너',  limit=100, g=[('rayner', 1, 6.0, 0), ('marine', 22, 0.5, 4), ('firebat', 14, 0.75, 8), ('battlecruiser', 4, 2.8, 14)], boss=True),
 ]
 
 
@@ -239,6 +278,10 @@ def wave_total(n):
     return sum(c for (_k, c, _gap, _d) in WAVES[n - 1]['g'])
 
 
+def wave_limit(n):
+    return WAVES[n - 1].get('limit', 60)
+
+
 # 업그레이드 (상점과 함께 '골라서' 성장시키는 구역)
 UPGRADES = {
     'atk':    dict(name='공격력 강화',   desc='모든 아군 유닛 공격력 +15% / Lv',      max=8, base=3, inc=2),
@@ -250,13 +293,13 @@ UPGRADES = {
 }
 UP_ORDER = ['atk', 'def', 'hp', 'range', 'storm', 'income']
 
-MAX_ALIVE = 70          # 동시 생존 적 상한
-TILE_CAP = 2            # 한 타일(칸)에 설 수 있는 적 수 — 좁은 길목에서 줄서는 대열
-ENEMY_ALLY_DMG_MUL = 0.55   # 적 → 아군 피해 보정 (라운드 20개 밸런스)
-ENEMY_CORE_DMG_MUL = 0.5    # 적 → 본부(코어) 피해 보정
+MAX_ALIVE = 70               # 동시 생존 적 상한
+ENEMY_ALLY_DMG_MUL = 0.55    # 적 → 아군 피해 보정
+ENEMY_CORE_DMG_MUL = 0.5     # 적 → 본부(코어) 피해 보정
 START_CITIZENS = 5
-PREP_NEXT = 9.0         # 자동진행 시 정비 시간
+PREP_NEXT = 9.0              # 자동진행 시 정비 시간
 TIER_LEVEL = {1: 1, 2: 3, 3: 6}
+STORM_ENERGY_START = 75.0    # 하이 템플러 소환 직후 에너지 (스톰 1회분)
 
 
 def up_cost(kind, lv):
@@ -282,7 +325,7 @@ def intv(v, lo, hi, d=0):
 
 
 def normalize_save(save):
-    """클라이언트 세이브 → 서버 저장/복원용 정규화."""
+    """클라이언트 세이브(v2 — 연속 좌표) → 서버 저장/복원용 정규화."""
     if not isinstance(save, dict):
         return None
     try:
@@ -295,23 +338,155 @@ def normalize_save(save):
         ups = {}
         for kk in UP_ORDER:
             ups[kk] = int(num(up.get(kk, 0), 0, UPGRADES[kk]['max'], 0))
-        un = []
-        for row in (save.get('un') or [])[:120]:
-            if isinstance(row, (list, tuple)) and len(row) >= 3 and row[0] in ALLY_DEFS:
-                un.append([row[0], intv(row[1], 0, BW - 1, 0), intv(row[2], 0, BH - 1, 0)])
-        dead = []
-        for row in (save.get('dead') or [])[:120]:
-            if isinstance(row, (list, tuple)) and len(row) >= 3 and row[0] in ALLY_DEFS:
-                dead.append([row[0], intv(row[1], 0, BW - 1, 0), intv(row[2], 0, BH - 1, 0)])
+
+        def rows(key):
+            out = []
+            for row in (save.get(key) or [])[:120]:
+                if isinstance(row, (list, tuple)) and len(row) >= 3 and row[0] in ALLY_DEFS:
+                    x = num(row[1], 0.5, BW - 0.5, 1.0)
+                    y = num(row[2], 0.5, BH - 0.5, 1.0)
+                    out.append([row[0], round(x, 2), round(y, 2)])
+            return out
+
+        un = rows('un')
+        dead = rows('dead')
         best = int(num(save.get('best', 0), 0, WAVE_MAX, 0))
-        return dict(lv=lv, ci=round(ci, 1), k=k, hp=hp, up=ups, un=un, dead=dead, base=base, best=best)
+        return dict(v=2, lv=lv, ci=round(ci, 1), k=k, hp=hp, up=ups, un=un, dead=dead, base=base, best=best)
     except Exception:
         return None
 
 
-class Board:
-    """TOP 10 랭킹 · 돌파 기록 (SQLite)."""
+# ---------------------------------------------------------------------------
+# 연속 좌표 충돌 헬퍼
+# ---------------------------------------------------------------------------
+def collide_world(layout, x, y, r):
+    """원(반지름 r)을 통행 불가 타일('R','#','C')과 맵 밖에서 밀어낸다."""
+    for _ in range(2):
+        tx0 = int(math.floor(x - r))
+        tx1 = int(math.floor(x + r))
+        ty0 = int(math.floor(y - r))
+        ty1 = int(math.floor(y + r))
+        for ty in range(ty0, ty1 + 1):
+            for tx in range(tx0, tx1 + 1):
+                if 0 <= tx < BW and 0 <= ty < BH and layout[ty][tx] in 'GPC':
+                    continue
+                cx = min(max(x, float(tx)), tx + 1.0)
+                cy = min(max(y, float(ty)), ty + 1.0)
+                dx = x - cx
+                dy = y - cy
+                d2 = dx * dx + dy * dy
+                if d2 >= r * r:
+                    continue
+                if d2 > 1e-12:
+                    d = math.sqrt(d2)
+                    x = cx + dx / d * r
+                    y = cy + dy / d * r
+                else:
+                    # 원 중심이 막힌 타일 안 — 가장 가까운 열린 공간 쪽으로 빼낸다
+                    best = None
+                    for (dx8, dy8, _c) in DIRS8:
+                        nx2 = tx + 0.5 + dx8 * (0.5 + r)
+                        ny2 = ty + 0.5 + dy8 * (0.5 + r)
+                        if 0 <= int(nx2) < BW and 0 <= int(ny2) < BH and layout[int(ny2)][int(nx2)] in 'GPC':
+                            dd = (nx2 - x) ** 2 + (ny2 - y) ** 2
+                            if best is None or dd < best[0]:
+                                best = (dd, nx2, ny2)
+                    if best is not None:
+                        x, y = best[1], best[2]
+    return x, y
 
+
+def circle_free(layout, x, y, r):
+    """원이 통행 가능 타일 안에 온전히 들어가는지."""
+    tx0 = int(math.floor(x - r))
+    tx1 = int(math.floor(x + r))
+    ty0 = int(math.floor(y - r))
+    ty1 = int(math.floor(y + r))
+    for ty in range(ty0, ty1 + 1):
+        for tx in range(tx0, tx1 + 1):
+            if not (0 <= tx < BW and 0 <= ty < BH and layout[ty][tx] in 'GP'):
+                return False
+    return True
+
+
+def nearest_walkable(layout, x, y, r=0.30, maxd=1.8):
+    """가장 가까운 아군 통행 가능 좌표 (maxd 타일 안에서만 탐색, 없으면 None)."""
+    x = max(r + 0.02, min(BW - r - 0.02, x))
+    y = max(r + 0.02, min(BH - r - 0.02, y))
+    if circle_free(layout, x, y, r):
+        return x, y
+    rings = int(maxd / 0.35) + 1
+    for ring in range(1, rings + 1):
+        rad = ring * 0.35
+        for i in range(ring * 8):
+            a = i * 2 * math.pi / (ring * 8)
+            nx = x + math.cos(a) * rad
+            ny = y + math.sin(a) * rad
+            if circle_free(layout, nx, ny, r):
+                return nx, ny
+    return None
+
+
+def find_path(layout, sx, sy, gx, gy):
+    """아군 이동용 A* (8방향, 모서리 끼어들기 금지). 타일 중심 웨이포인트 목록 + 최종 목표."""
+    def tile_of(px, py):
+        return (max(0, min(BW - 1, int(math.floor(px)))), max(0, min(BH - 1, int(math.floor(py)))))
+
+    def ok(x, y):
+        return 0 <= x < BW and 0 <= y < BH and layout[y][x] in 'GP'
+
+    s = tile_of(sx, sy)
+    g = tile_of(gx, gy)
+    if not ok(g[0], g[1]) or not ok(s[0], s[1]):
+        return None
+    if s == g:
+        return [(gx, gy)]
+    openh = [(math.hypot(g[0] - s[0], g[1] - s[1]), 0.0, s)]
+    came = {}
+    gs = {s: 0.0}
+    while openh:
+        _f, gc, cur = heapq.heappop(openh)
+        if cur == g:
+            break
+        if gc > gs.get(cur, 1e9) + 1e-9:
+            continue
+        cx, cy = cur
+        for dx, dy, c in DIRS8:
+            nx, ny = cx + dx, cy + dy
+            if not ok(nx, ny):
+                continue
+            if dx and dy and (not ok(cx + dx, cy) or not ok(cx, cy + dy)):
+                continue
+            ng = gc + c
+            if ng < gs.get((nx, ny), 1e9):
+                gs[(nx, ny)] = ng
+                came[(nx, ny)] = cur
+                heapq.heappush(openh, (ng + math.hypot(g[0] - nx, g[1] - ny), ng, (nx, ny)))
+    if g not in came:
+        return None
+    tiles = []
+    cur = g
+    while cur != s:
+        tiles.append(cur)
+        cur = came[cur]
+    tiles.reverse()
+    path = [(t[0] + 0.5, t[1] + 0.5) for t in tiles]
+    path[-1] = (gx, gy)
+    return path
+
+
+def core_dist(x, y):
+    """점 → 코어 AABB 최단 거리 (타일)."""
+    x0, y0, x1, y1 = CORE_RECT
+    dx = max(x0 - x, 0.0, x - x1)
+    dy = max(y0 - y, 0.0, y - y1)
+    return math.hypot(dx, dy)
+
+
+# ---------------------------------------------------------------------------
+# TOP 10 랭킹 · 돌파 기록 (SQLite)
+# ---------------------------------------------------------------------------
+class Board:
     def __init__(self, path):
         self.path = path
         self.lock = threading.Lock()
@@ -380,7 +555,7 @@ class Board:
 
 
 # ---------------------------------------------------------------------------
-# Session — 한 플레이어의 개인 기지
+# Session — 한 플레이어의 개인 언덕 기지
 # ---------------------------------------------------------------------------
 class Session:
     def __init__(self, sid, nick, base, token, board):
@@ -402,6 +577,7 @@ class Session:
         self.watch_nick = None
         self.speed = 1
         self.auto_start = False
+        self.auto_storm = True
         self.events = []
         self.ev_seq = 0
         self.ev_id = 0
@@ -435,6 +611,8 @@ class Session:
         self.spawn_i = 0
         self.wave_killed = 0
         self.wave_total = 0
+        self.limit = wave_limit(self.level)
+        self.clear_reason = ''
 
     @property
     def layout(self):
@@ -454,17 +632,17 @@ class Session:
         ev['i'] = self.ev_id
         ev['ttl'] = ev.get('ttl', 0.5)
         self.events.append(ev)
-        if len(self.events) > 90:
-            del self.events[:-90]
+        if len(self.events) > 120:
+            del self.events[:-120]
         return ev
 
     # ---- 세이브 ---------------------------------------------------------
     def save_dict(self):
         return {
-            'v': 1, 'lv': self.level, 'ci': round(self.citizens, 1), 'k': self.kills,
+            'v': 2, 'lv': self.level, 'ci': round(self.citizens, 1), 'k': self.kills,
             'hp': int(self.core_hp), 'up': dict(self.up),
-            'un': [[u['k'], u['gx'], u['gy']] for u in self.units],
-            'dead': [[d['k'], d['gx'], d['gy']] for d in self.dead],
+            'un': [[u['k'], round(u['x'], 2), round(u['y'], 2)] for u in self.units],
+            'dead': [[d['k'], round(d['x'], 2), round(d['y'], 2)] for d in self.dead],
             'base': self.base, 'best': max(self.best_stage, self.cleared),
         }
 
@@ -474,17 +652,44 @@ class Session:
         self.kills = int(norm['k'])
         self.core_hp = int(norm['hp'])
         self.up = dict(norm['up'])
-        for (k, gx, gy) in norm['un']:
-            if placeable(self.layout, gx, gy) and self.unit_at(gx, gy) is None:
-                self.units.append(self.mk_ally(k, gx, gy, full=True))
-        for (k, gx, gy) in norm['dead']:
-            self.dead.append(dict(k=k, gx=gx, gy=gy))
+        for (k, x, y) in norm['un']:
+            D = ALLY_DEFS[k]
+            r = D.get('rad', 0.32)
+            u = self.mk_ally(k, x, y, full=True)
+            if not self.spot_clear(x, y, r):
+                sp = self.summon_spot(r)
+                if sp is not None:
+                    u['x'], u['y'] = sp
+                else:
+                    px, py = nearest_walkable(self.layout, x, y, r, maxd=8.0) or (SUMMON[0], SUMMON[1])
+                    u['x'], u['y'] = px, py
+            u['home'] = (u['x'], u['y'])
+            self.units.append(u)
+        for (k, x, y) in norm['dead']:
+            self.dead.append(dict(k=k, x=x, y=y))
 
     # ---- 유닛 헬퍼 ------------------------------------------------------
-    def unit_at(self, gx, gy):
+    def spot_clear(self, x, y, r):
+        """이 위치에 반지름 r 원이 들어갈 수 있는지 (지형 + 다른 아군)."""
+        if not circle_free(self.layout, x, y, r):
+            return False
         for u in self.units:
-            if u['gx'] == gx and u['gy'] == gy:
-                return u
+            rr = r + u['r'] + 0.04
+            if (u['x'] - x) ** 2 + (u['y'] - y) ** 2 < rr * rr:
+                return False
+        return True
+
+    def summon_spot(self, r):
+        sx, sy = SUMMON
+        for ring in range(0, 14):
+            n = max(1, ring * 8)
+            rad = ring * 0.55
+            for i in range(n):
+                a = i * 2 * math.pi / n + ring * 0.7
+                x = sx + math.cos(a) * rad
+                y = sy + math.sin(a) * rad * 0.85
+                if self.spot_clear(x, y, r):
+                    return x, y
         return None
 
     def hp_scale(self):
@@ -499,21 +704,21 @@ class Session:
     def range_bonus(self):
         return 0.35 * self.up['range']
 
-    def mk_ally(self, key, gx, gy, full=True):
+    def mk_ally(self, key, x, y, full=True):
         D = ALLY_DEFS[key]
         sc = self.hp_scale()
         self.uid += 1
         mhp = max(1, int(round(D['hp'] * sc)))
         msh = int(round(D['sh'] * sc))
-        return dict(id=self.uid, k=key, gx=gx, gy=gy, x=gx + 0.5, y=gy + 0.5,
+        men = int(D.get('men', 0))
+        if men:
+            en = float(STORM_ENERGY_START) if D['kind'] == 'storm' else 0.0
+        else:
+            en = 0.0
+        return dict(id=self.uid, k=key, x=float(x), y=float(y), r=D.get('rad', 0.32),
                     hp=mhp if full else max(1, mhp), mhp=mhp, sh=msh, msh=msh, cd=0.3,
-                    kills=0, cd2=1.2, aim=1)
-
-    def ally_def(self, u):
-        return ALLY_DEFS[u['k']]
-
-    def enemy_def(self, e):
-        return ENEMY_DEFS[e['k']]
+                    kills=0, aim=1, dir=1, en=en, men=men, hold=False,
+                    path=[], home=(float(x), float(y)), chasing=False, cds=0.0, hevt=0.0, mv=0)
 
     # ---- 명령 -----------------------------------------------------------
     def begin_wave(self):
@@ -532,11 +737,14 @@ class Session:
         self.spawn_i = 0
         self.phase = 'wave'
         self.t_round = 0.0
+        self.limit = wave_limit(self.level)
         self.focus = 0
+        self.clear_reason = ''
         self.emit({'k': 'wave', 'n': self.level, 'ttl': 1.2})
         return None
 
-    def buy(self, key, gx, gy):
+    def buy(self, key):
+        """상점에서 시민으로 유닛을 골라 소환 — 내 플랫폼 소환 지점에 즉시 등장."""
         D = ALLY_DEFS.get(str(key))
         if D is None:
             return '알 수 없는 유닛입니다'
@@ -544,63 +752,121 @@ class Session:
             return '게임이 끝났습니다'
         if self.level < TIER_LEVEL[D['tier']]:
             return f"Level {TIER_LEVEL[D['tier']]} 부터 해금되는 유닛입니다"
-        if not placeable(self.layout, gx, gy):
-            return '기지 아이템은 입구·안뜰의 보라 플랫폼 칸에만 배치할 수 있습니다'
-        if self.unit_at(gx, gy) is not None:
-            return '이미 유닛이 있는 칸입니다'
         if self.citizens + 1e-9 < D['cost']:
             return f"시민이 부족합니다 (필요 {D['cost']} · 보유 {int(self.citizens)})"
+        r = D.get('rad', 0.32)
+        sp = self.summon_spot(r)
+        if sp is None:
+            return '소환 지점이 가득 찼습니다 — 유닛을 이동시켜 공간을 만드세요'
         self.citizens -= D['cost']
-        u = self.mk_ally(key, gx, gy, full=True)
+        u = self.mk_ally(key, sp[0], sp[1], full=True)
         self.units.append(u)
-        self.emit({'k': 'place', 'x': gx + 0.5, 'y': gy + 0.5, 'key': key, 'ttl': 0.6})
+        self.emit({'k': 'place', 'x': round(sp[0], 2), 'y': round(sp[1], 2), 'key': key, 'ttl': 0.6})
         return None
 
     def move(self, ids, gx, gy):
+        """선택 유닛을 자유 좌표 (gx, gy) 로 이동 (여러 기면 주변에 산개)."""
         if self.over or self.won:
             return '게임이 끝났습니다'
         if not ids:
             return None
-        if not placeable(self.layout, gx, gy):
-            return '그 칸으로는 이동할 수 없습니다'
-        moved = []
-        targets = [(gx, gy)]
-        u0 = None
-        for u in self.units:
-            if u['id'] == ids[0]:
-                u0 = u
+        layout = self.layout
+        id_set = set(ids)
+        movers = [u for u in self.units if u['id'] in id_set and not ALLY_DEFS[u['k']].get('bld')]
+        if not movers:
+            return '이동할 수 있는 유닛이 없습니다'
+        tx, ty = nearest_walkable(layout, float(gx), float(gy), 0.30, maxd=1.7) or (None, None)
+        if tx is None:
+            return '그곳으로는 이동할 수 없습니다 (바위 절벽·우주·본부)'
+        # 목표 주변에 산개 슬롯 (간격 0.85)
+        slots = [(tx, ty)]
+        ring = 1
+        while len(slots) < len(movers) + 6 and ring < 12:
+            rad = ring * 0.85
+            n = ring * 6
+            for i in range(n):
+                a = i * 2 * math.pi / n
+                sx = tx + math.cos(a) * rad
+                sy = ty + math.sin(a) * rad
+                if circle_free(layout, sx, sy, 0.30):
+                    slots.append((sx, sy))
+            ring += 1
+        used = [False] * len(slots)
+        moved = 0
+        for u in movers:
+            for si, (sx, sy) in enumerate(slots):
+                if used[si]:
+                    continue
+                path = find_path(layout, u['x'], u['y'], sx, sy)
+                if path is None:
+                    continue
+                used[si] = True
+                u['path'] = path
+                u['home'] = (sx, sy)
+                u['hold'] = False
+                u['chasing'] = False
+                moved += 1
                 break
-        # 여러 기 선택 이동: 대상 칸 주변 빈 칸을 순서대로
-        for uid in ids:
-            u = None
-            for q in self.units:
-                if q['id'] == uid:
-                    u = q
-                    break
-            if u is None:
-                continue
-            slot = None
-            for (tx, ty) in targets:
-                if placeable(self.layout, tx, ty) and self.unit_at(tx, ty) is None:
-                    slot = (tx, ty)
-                    break
-            if slot is None:
-                # 대상 근처 빈 칸 탐색
-                cand = sorted(PLACE_TILES[self.vi],
-                              key=lambda p: abs(p[0] - gx) + abs(p[1] - gy))
-                for p in cand:
-                    if self.unit_at(p[0], p[1]) is None:
-                        slot = p
-                        break
-            if slot is None:
-                break
-            u['gx'], u['gy'] = slot[0], slot[1]
-            u['x'], u['y'] = slot[0] + 0.5, slot[1] + 0.5
-            moved.append(u['id'])
-            targets.append(slot)
-        if moved:
-            self.emit({'k': 'move', 'x': gx + 0.5, 'y': gy + 0.5, 'ttl': 0.35})
+        if not moved:
+            return '그곳으로는 이동할 수 없습니다'
+        self.emit({'k': 'move', 'x': round(tx, 2), 'y': round(ty, 2), 'ttl': 0.45})
         return None
+
+    def hold(self, ids, on=None):
+        """홀드 위치 — 제자리에 고정되어 이동·추격하지 않고 사거리 내 적만 공격."""
+        if self.over or self.won:
+            return '게임이 끝났습니다'
+        id_set = set(ids or [])
+        targets = [u for u in self.units if (not id_set or u['id'] in id_set)]
+        if not targets:
+            return '홀드할 유닛이 없습니다'
+        if on is None:
+            on = not all(u['hold'] for u in targets)
+        on = bool(on)
+        for u in targets:
+            u['hold'] = on
+            if on:
+                u['path'] = []
+                u['chasing'] = False
+                u['home'] = (u['x'], u['y'])
+        cx = sum(u['x'] for u in targets) / len(targets)
+        cy = sum(u['y'] for u in targets) / len(targets)
+        self.emit({'k': 'hold', 'x': round(cx, 2), 'y': round(cy, 2), 'on': 1 if on else 0, 'n': len(targets), 'ttl': 0.7})
+        return None
+
+    def cast_storm_at(self, ids, gx, gy):
+        """하이 템플러 사이오닉 스톰 직접 시전 (대상 지점)."""
+        if self.over or self.won:
+            return '게임이 끝났습니다'
+        D = ALLY_DEFS['hightemplar']
+        cost = D['storm_cost']
+        rng = D['cast_rng'] + self.range_bonus()
+        tx = num(gx, 0.0, float(BW), -1.0)
+        ty = num(gy, 0.0, float(BH), -1.0)
+        if tx < 0 or ty < 0:
+            return '스톰 대상 위치가 올바르지 않습니다'
+        id_set = set(ids or [])
+        pool = [u for u in self.units if u['k'] == 'hightemplar' and (not id_set or u['id'] in id_set)]
+        if not pool:
+            return '스톰을 시전할 하이 템플러가 없습니다 — 하이 템플러를 선택하세요'
+        ready = [u for u in pool if u['en'] + 1e-9 >= cost and u.get('cds', 0) <= 0]
+        if not ready:
+            return f"에너지가 부족합니다 (스톰 {cost} 필요 · 보유 {int(max(u['en'] for u in pool))})"
+        in_range = [u for u in ready if math.hypot(u['x'] - tx, u['y'] - ty) <= rng]
+        if not in_range:
+            return '대상이 스톰 사거리 밖입니다'
+        u = min(in_range, key=lambda q: (q['x'] - tx) ** 2 + (q['y'] - ty) ** 2)
+        u['en'] -= cost
+        u['cds'] = 0.5
+        u['aim'] = 1 if tx >= u['x'] else -1
+        self.launch_storm(u, D, tx, ty)
+        return None
+
+    def launch_storm(self, u, D, x, y):
+        r = D['storm_r']
+        self.storms.append(dict(x=x, y=y, r=r, ttl=D['storm_dur'], dps=D['storm_dmg'], owner=u['id']))
+        self.emit({'k': 'psionic', 'x0': round(u['x'], 2), 'y0': round(u['y'], 2),
+                   'x': round(x, 2), 'y': round(y, 2), 'r': r, 'ttl': D['storm_dur'] + 0.1})
 
     def sell(self, uid):
         if self.over or self.won:
@@ -611,7 +877,7 @@ class Session:
                 back = max(1, int(D['cost'] * 0.6))
                 self.citizens += back
                 self.units.pop(i)
-                self.emit({'k': 'sell', 'x': u['x'], 'y': u['y'], 'v': back, 'ttl': 0.8})
+                self.emit({'k': 'sell', 'x': round(u['x'], 2), 'y': round(u['y'], 2), 'v': back, 'ttl': 0.8})
                 return None
         return '유닛을 찾을 수 없습니다'
 
@@ -629,7 +895,7 @@ class Session:
             return f"시민이 부족합니다 (필요 {c} · 보유 {int(self.citizens)})"
         self.citizens -= c
         self.up[kind] = lv + 1
-        if kind in ('hp',):
+        if kind == 'hp':
             for u in self.units:
                 D = ALLY_DEFS[u['k']]
                 sc = self.hp_scale()
@@ -649,16 +915,16 @@ class Session:
         sub = total / n
         for _ in range(n):
             self.sub(sub)
+            if self.phase != 'wave':
+                break
 
     def sub(self, dt):
         self.t += dt
         self.total_t += dt
-        # 이벤트 TTL
-        for ev in self.events:
-            ev['ttl'] -= dt
-        if self.events and self.events[0]['ttl'] <= 0:
+        if self.events:
+            for ev in self.events:
+                ev['ttl'] -= dt
             self.events = [e for e in self.events if e['ttl'] > 0]
-        # 스톰 TTL
         if self.storms:
             for s in self.storms:
                 s['ttl'] -= dt
@@ -669,6 +935,9 @@ class Session:
                 self.prep -= dt
                 if self.prep <= 0:
                     self.begin_wave()
+            # 정비 중에도 이동·에너지 회복·치료는 진행된다
+            if self.phase == 'prep' and not self.over and not self.won:
+                self.ally_actions(dt)
             return
         if self.phase != 'wave':
             return
@@ -677,27 +946,28 @@ class Session:
         self.wave_t = self.t_round
 
         # ---- 스폰
-        flow = self.flow
         while (self.queue and self.queue[0][0] <= self.wave_t and len(self.enemies) < MAX_ALIVE):
             _, key = self.queue.pop(0)
             self.spawn_enemy(key)
 
-        # ---- 스톰 지속 피해
+        # ---- 스톰 지속 피해 (방어 무시)
         if self.storms:
             st_mul = 1.0 + 0.25 * self.up['storm']
             for s in self.storms:
                 dmg = s['dps'] * st_mul * dt
                 r2 = s['r'] * s['r']
                 for e in self.enemies:
+                    if e['hp'] <= 0:
+                        continue
                     dx = e['x'] - s['x']
                     dy = e['y'] - s['y']
-                    if dx * dx + dy * dy <= r2 and e['hp'] > 0:
+                    if dx * dx + dy * dy <= r2:
                         self.hurt_enemy(e, dmg, s['owner'], ignore_armor=True)
 
-        # ---- 아군 공격
-        self.ally_attacks(dt)
+        # ---- 아군 행동(이동·공격·스톰·치료)
+        self.ally_actions(dt)
 
-        # ---- 적 행동
+        # ---- 적 행동(이동·충돌·공격)
         self.enemy_actions(dt)
 
         # ---- 정리 & 라운드 종료 판정
@@ -709,23 +979,33 @@ class Session:
             self.over = True
             self.emit({'k': 'lose', 'ttl': 3.0})
             return
-        if self.phase == 'wave' and not self.queue and not self.enemies:
-            self.wave_clear()
+        if self.phase == 'wave':
+            if self.t_round >= self.limit:
+                # 제한 시간 종료 — 버텨냈으므로 돌파 (남은 적 퇴각)
+                self.queue = []
+                self.enemies = []
+                self.wave_clear(reason='time')
+            elif not self.queue and not self.enemies:
+                self.wave_clear(reason='kill')
 
     def spawn_enemy(self, key):
         D = ENEMY_DEFS[key]
         self.eid += 1
-        sx = SPAWN_X[self.spawn_i % len(SPAWN_X)]
+        sx, sy = SPAWN_POINTS[self.spawn_i % len(SPAWN_POINTS)]
         self.spawn_i += 1
+        # 약간 흩어져 등장
+        sx = max(0.45, min(BW - 0.45, sx + random.uniform(-0.35, 0.35)))
+        sy = max(0.45, min(BH - 0.45, sy + random.uniform(-0.25, 0.25)))
         n = self.level
         sc = wave_hp_mul(n)
         mhp = max(1, int(round(D['hp'] * sc)))
         msh = int(round(D['sh'] * sc))
-        e = dict(id=self.eid, k=key, x=sx, y=0.45, tx=int(sx), ty=0, hp=mhp, mhp=mhp, sh=msh, msh=msh,
-                 cd=0.4, atk=D['atk'] * wave_atk_mul(n), spd=D['spd'], boss=bool(D.get('boss')), slow=0.0)
+        e = dict(id=self.eid, k=key, x=sx, y=sy, hp=mhp, mhp=mhp, sh=msh, msh=msh,
+                 cd=0.4, atk=D['atk'] * wave_atk_mul(n), spd=D['spd'], boss=bool(D.get('boss')),
+                 r=D.get('rad', 0.30), stuck=0.0, dir=1, mv=0)
         self.enemies.append(e)
         if D.get('boss'):
-            self.emit({'k': 'boss', 'x': sx, 'y': 0.5, 'ttl': 1.5})
+            self.emit({'k': 'boss', 'x': round(sx, 2), 'y': round(sy, 2), 'ttl': 1.5})
 
     def hurt_enemy(self, e, dmg, owner_id=0, ignore_armor=False):
         if e['hp'] <= 0:
@@ -751,165 +1031,324 @@ class Session:
                         break
             self.emit({'k': 'die', 'x': round(e['x'], 2), 'y': round(e['y'], 2), 'key': e['k'], 'ttl': 0.55})
 
-    def enemy_tile(self, e):
-        return (int(e['x']), int(e['y']))
-
-    def ally_at_map(self):
-        m = {}
-        for u in self.units:
-            m[(u['gx'], u['gy'])] = u
-        return m
-
-    def enemy_counts(self):
-        cnt = {}
-        for e in self.enemies:
-            t = (int(e['x']), int(e['y']))
-            cnt[t] = cnt.get(t, 0) + 1
-        return cnt
-
-    def ally_attacks(self, dt):
-        if not self.enemies:
-            return
-        flow = self.flow
-        dist = self.dist
+    # ---- 아군 행동 --------------------------------------------------------
+    def ally_actions(self, dt):
         amul = self.atk_mul()
         rbon = self.range_bonus()
-        # 적 코어까지 거리 (아군 우선 타겟팅: 코어에 가까운 적부터)
-        e_dist = {}
-        for e in self.enemies:
-            e_dist[e['id']] = dist.get((int(e['x']), int(e['y'])), 999)
+        distmap = self.dist
         focus = self.focus
+        enemies = self.enemies
+        layout = self.layout
+        st_mul = 1.0 + 0.25 * self.up['storm']
+
+        # 적 타일 거리(코어에 가까운 적 우선)
+        e_tdist = {}
+        for e in enemies:
+            if e['hp'] > 0:
+                e_tdist[e['id']] = distmap.get((int(math.floor(e['x'])), int(math.floor(e['y']))), 999.0)
+
         for u in self.units:
             D = ALLY_DEFS[u['k']]
-            u['cd'] -= dt
-            if D['kind'] == 'storm':
-                u['cd2'] -= dt
-                if u['cd2'] <= 0:
-                    self.cast_storm(u, D)
-                continue
-            if D['kind'] == 'wall' or D['dmg'] <= 0:
-                continue
-            if u['cd'] > 0:
-                continue
-            rng = D['rng'] + rbon
-            r2 = rng * rng
-            best = None
-            best_key = None
-            for e in self.enemies:
-                if e['hp'] <= 0:
-                    continue
-                dx = e['x'] - u['x']
-                dy = e['y'] - u['y']
-                d2 = dx * dx + dy * dy
-                if d2 > r2:
-                    continue
-                # 우선순위: 일점사 대상 → 코어에 가까운 적(ed) → 가까운 적(d2)
-                k2 = (0 if e['id'] == focus else 1, e_dist[e['id']], d2)
-                if best_key is None or k2 < best_key:
-                    best = e
-                    best_key = k2
-            target = best
-            if target is None:
-                continue
-            u['cd'] = D['cd']
-            u['aim'] = 1 if target['x'] >= u['x'] else -1
-            dmg = D['dmg'] * amul
+            u['cd'] = max(-0.5, u['cd'] - dt)
+            if u['cds'] > 0:
+                u['cds'] = max(0.0, u['cds'] - dt)
+            if D.get('men'):
+                u['en'] = min(float(D['men']), u['en'] + D.get('regen', 5.0) * dt)
             kind = D['kind']
-            x1, y1 = target['x'], target['y']
-            self.emit({'k': 'sh', 'w': D['vis'], 'x0': round(u['x'], 2), 'y0': round(u['y'], 2),
-                       'x1': round(x1, 2), 'y1': round(y1, 2), 'ttl': 0.42})
-            if kind == 'single':
-                self.hurt_enemy(target, dmg, u['id'])
-            elif kind == 'splash':
-                rad = D.get('splash', 1.0)
-                rr = rad * rad
-                for e in self.enemies:
-                    if e['hp'] <= 0:
-                        continue
-                    dx = e['x'] - x1
-                    dy = e['y'] - y1
-                    if dx * dx + dy * dy <= rr:
-                        self.hurt_enemy(e, dmg, u['id'])
-                self.emit({'k': 'boom', 'x': round(x1, 2), 'y': round(y1, 2), 'r': rad, 'ttl': 0.35})
-            elif kind == 'flame':
-                rad = D.get('splash', 2.3)
-                rr = rad * rad
-                for e in self.enemies:
-                    if e['hp'] <= 0:
-                        continue
-                    dx = e['x'] - u['x']
-                    dy = e['y'] - u['y']
-                    if dx * dx + dy * dy <= rr:
-                        self.hurt_enemy(e, dmg, u['id'])
-            elif kind == 'line':
-                dx = x1 - u['x']
-                dy = y1 - u['y']
-                dl = math.hypot(dx, dy) or 1.0
-                ux, uy = dx / dl, dy / dl
-                L = 5.0
-                for e in self.enemies:
-                    if e['hp'] <= 0:
-                        continue
-                    ex = e['x'] - u['x']
-                    ey = e['y'] - u['y']
-                    proj = ex * ux + ey * uy
-                    if proj < -0.2 or proj > L:
-                        continue
-                    perp = abs(-ex * uy + ey * ux)
-                    if perp <= 0.75:
-                        self.hurt_enemy(e, dmg, u['id'])
-            elif kind == 'bounce':
-                self.hurt_enemy(target, dmg, u['id'])
-                others = []
-                for e in self.enemies:
-                    if e is target or e['hp'] <= 0:
-                        continue
-                    dx = e['x'] - x1
-                    dy = e['y'] - y1
-                    d2 = dx * dx + dy * dy
-                    if d2 <= 4.5:
-                        others.append((d2, e))
-                others.sort(key=lambda a: a[0])
-                for i, (_d2, e) in enumerate(others[:2]):
-                    self.hurt_enemy(e, dmg * (0.55 if i == 0 else 0.3), u['id'])
+            has_target = False
 
-    def cast_storm(self, u, D):
-        rng = D['rng'] + self.range_bonus()
-        r = D['storm_r']
+            if kind == 'storm':
+                if self.auto_storm and u['en'] >= D['storm_cost'] - 1e-6 and u['cds'] <= 0 and enemies:
+                    self.try_auto_storm(u, D)
+            elif kind == 'heal':
+                self.medic_heal(u, D, dt)
+            elif D['dmg'] > 0:
+                if enemies and u['cd'] <= 0:
+                    rng = D['rng'] + rbon
+                    r2 = rng * rng
+                    best = None
+                    best_key = None
+                    for e in enemies:
+                        if e['hp'] <= 0:
+                            continue
+                        dx = e['x'] - u['x']
+                        dy = e['y'] - u['y']
+                        d2 = dx * dx + dy * dy
+                        if d2 > r2:
+                            continue
+                        k2 = (0 if e['id'] == focus else 1, e_tdist.get(e['id'], 999.0), d2)
+                        if best_key is None or k2 < best_key:
+                            best = e
+                            best_key = k2
+                    if best is not None:
+                        has_target = True
+                        u['cd'] = D['cd']
+                        u['aim'] = 1 if best['x'] >= u['x'] else -1
+                        dmg = D['dmg'] * amul
+                        x1, y1 = best['x'], best['y']
+                        self.emit({'k': 'sh', 'w': D['vis'], 'x0': round(u['x'], 2), 'y0': round(u['y'], 2),
+                                   'x1': round(x1, 2), 'y1': round(y1, 2), 'ttl': 0.42})
+                        if kind == 'single':
+                            self.hurt_enemy(best, dmg, u['id'])
+                        elif kind == 'splash':
+                            rad = D.get('splash', 1.0)
+                            rr = rad * rad
+                            for e in enemies:
+                                if e['hp'] <= 0:
+                                    continue
+                                dx = e['x'] - x1
+                                dy = e['y'] - y1
+                                if dx * dx + dy * dy <= rr:
+                                    self.hurt_enemy(e, dmg, u['id'])
+                            self.emit({'k': 'boom', 'x': round(x1, 2), 'y': round(y1, 2), 'r': rad, 'ttl': 0.35})
+                        elif kind == 'flame':
+                            rad = D.get('splash', 2.3)
+                            rr = rad * rad
+                            for e in enemies:
+                                if e['hp'] <= 0:
+                                    continue
+                                dx = e['x'] - u['x']
+                                dy = e['y'] - u['y']
+                                if dx * dx + dy * dy <= rr:
+                                    self.hurt_enemy(e, dmg, u['id'])
+                        elif kind == 'line':
+                            dx = x1 - u['x']
+                            dy = y1 - u['y']
+                            dl = math.hypot(dx, dy) or 1.0
+                            ux, uy = dx / dl, dy / dl
+                            for e in enemies:
+                                if e['hp'] <= 0:
+                                    continue
+                                ex = e['x'] - u['x']
+                                ey = e['y'] - u['y']
+                                proj = ex * ux + ey * uy
+                                if proj < -0.2 or proj > 5.0:
+                                    continue
+                                if abs(-ex * uy + ey * ux) <= 0.80:
+                                    self.hurt_enemy(e, dmg, u['id'])
+                        elif kind == 'bounce':
+                            self.hurt_enemy(best, dmg, u['id'])
+                            others = []
+                            for e in enemies:
+                                if e is best or e['hp'] <= 0:
+                                    continue
+                                dx = e['x'] - x1
+                                dy = e['y'] - y1
+                                d2 = dx * dx + dy * dy
+                                if d2 <= 4.5:
+                                    others.append((d2, e))
+                            others.sort(key=lambda a: a[0])
+                            for i, (_d2, e) in enumerate(others[:2]):
+                                self.hurt_enemy(e, dmg * (0.55 if i == 0 else 0.30), u['id'])
+
+            # ---- 이동 (건물 제외)
+            if not D.get('bld') and not u['hold']:
+                if u['path']:
+                    self.follow_path(u, D, dt)
+                elif kind != 'storm' and kind != 'heal' and D['dmg'] > 0 and D['rng'] <= 2.3:
+                    # 근접 유닛만: 홀드가 아니면 가까운 적에게 짧게 달려들고, 없으면 제자리 복귀
+                    self.melee_idle(u, D, has_target, dt)
+            u['mv'] = 1 if u['path'] else 0
+
+        # 아군끼리 / 적과의 겹침 정리 (이동 중인 유닛이 밀려나지 않게 가벼운 분리)
+        if len(self.units) > 1:
+            self.separate_allies(layout)
+
+    def try_auto_storm(self, u, D):
+        rng = D['cast_rng'] + self.range_bonus()
         r2 = rng * rng
+        r = D['storm_r']
+        rr = r * r
         cands = [e for e in self.enemies if e['hp'] > 0 and (e['x'] - u['x']) ** 2 + (e['y'] - u['y']) ** 2 <= r2]
         if not cands:
             return
         best = None
         best_score = -1
-        rr = r * r
+        best_boss = False
         for c in cands:
             sc = 0
+            boss_in = False
             for e in self.enemies:
                 if e['hp'] <= 0:
                     continue
                 if (e['x'] - c['x']) ** 2 + (e['y'] - c['y']) ** 2 <= rr:
                     sc += 1
-            if sc > best_score:
+                    if e['boss']:
+                        boss_in = True
+            if sc > best_score or (sc == best_score and boss_in and not best_boss):
                 best_score = sc
                 best = c
+                best_boss = boss_in
         if best is None:
             return
-        u['cd2'] = D['storm_cd']
+        if best_score < 2 and not best_boss:
+            return
+        u['en'] -= D['storm_cost']
+        u['cds'] = 0.6
         u['aim'] = 1 if best['x'] >= u['x'] else -1
-        self.storms.append(dict(x=best['x'], y=best['y'], r=r, ttl=D['storm_dur'], dps=D['storm_dmg'], owner=u['id']))
-        self.emit({'k': 'psionic', 'x0': round(u['x'], 2), 'y0': round(u['y'], 2),
-                   'x': round(best['x'], 2), 'y': round(best['y'], 2), 'r': r, 'ttl': D['storm_dur'] + 0.1})
+        self.launch_storm(u, D, best['x'], best['y'])
 
+    def medic_heal(self, u, D, dt):
+        rng = D['rng']
+        r2 = rng * rng
+        best = None
+        best_ratio = 1.0
+        for q in self.units:
+            if q['hp'] >= q['mhp']:
+                continue
+            dx = q['x'] - u['x']
+            dy = q['y'] - u['y']
+            if dx * dx + dy * dy > r2:
+                continue
+            ratio = q['hp'] / q['mhp']
+            if ratio < best_ratio:
+                best_ratio = ratio
+                best = q
+        if best is None:
+            return
+        best['hp'] = min(best['mhp'], best['hp'] + D['heal'] * dt)
+        u['hevt'] -= dt
+        if u['hevt'] <= 0:
+            u['hevt'] = 0.28
+            self.emit({'k': 'heal', 'x0': round(u['x'], 2), 'y0': round(u['y'], 2),
+                       'x1': round(best['x'], 2), 'y1': round(best['y'], 2), 'ttl': 0.32})
+
+    def follow_path(self, u, D, dt):
+        path = u['path']
+        if not path:
+            return
+        speed = D.get('spd', 2.0)
+        step = speed * dt
+        wx, wy = path[0]
+        dx = wx - u['x']
+        dy = wy - u['y']
+        d = math.hypot(dx, dy)
+        if d <= max(0.12, step):
+            u['x'], u['y'] = wx, wy
+            path.pop(0)
+            if not path:
+                u['home'] = (u['x'], u['y'])
+                u['chasing'] = False
+        else:
+            u['x'] += dx / d * step
+            u['y'] += dy / d * step
+            u['dir'] = 1 if dx >= 0 else -1
+        u['x'], u['y'] = collide_world(self.layout, u['x'], u['y'], u['r'])
+        self.push_unit_out(u, include_enemies=True)
+
+    def melee_idle(self, u, D, has_target, dt):
+        """홀드 아닌 근접 유닛: 가까운 적에게 잠깐 달려들고, 없으면 홈으로 복귀."""
+        if has_target and u['cd'] > 0.05:
+            return
+        hx, hy = u['home']
+        cur_enemy = None
+        if self.enemies:
+            # 사거리 밖이라도 홈 근처의 적에게 접근
+            rng = D['rng']
+            best_d = (rng + 1.6) ** 2
+            for e in self.enemies:
+                if e['hp'] <= 0:
+                    continue
+                if (e['x'] - hx) ** 2 + (e['y'] - hy) ** 2 > 9.0:
+                    continue
+                d2 = (e['x'] - u['x']) ** 2 + (e['y'] - u['y']) ** 2
+                if d2 < best_d:
+                    best_d = d2
+                    cur_enemy = e
+        target = None
+        if has_target and cur_enemy is None:
+            return
+        if cur_enemy is not None:
+            ed = math.hypot(cur_enemy['x'] - u['x'], cur_enemy['y'] - u['y'])
+            if ed > D['rng'] * 0.80:
+                target = (cur_enemy['x'], cur_enemy['y'])
+                u['chasing'] = True
+        if target is None and u['chasing']:
+            hd = math.hypot(hx - u['x'], hy - u['y'])
+            if hd > 0.25:
+                target = (hx, hy)
+            else:
+                u['chasing'] = False
+        if target is None:
+            return
+        dx = target[0] - u['x']
+        dy = target[1] - u['y']
+        d = math.hypot(dx, dy)
+        if d < 1e-4:
+            return
+        step = min(d, D.get('spd', 2.0) * dt)
+        u['x'] += dx / d * step
+        u['y'] += dy / d * step
+        u['dir'] = 1 if dx >= 0 else -1
+        u['x'], u['y'] = collide_world(self.layout, u['x'], u['y'], u['r'])
+        self.push_unit_out(u, include_enemies=True)
+
+    def push_unit_out(self, u, include_enemies=True):
+        """이동한 아군이 다른 아군(과 적) 원과 겹치면 밖으로 밀려난다."""
+        for q in self.units:
+            if q is u:
+                continue
+            rr = u['r'] + q['r']
+            dx = u['x'] - q['x']
+            dy = u['y'] - q['y']
+            d2 = dx * dx + dy * dy
+            if d2 < rr * rr:
+                d = math.sqrt(d2) or 1e-6
+                u['x'] = q['x'] + dx / d * rr
+                u['y'] = q['y'] + dy / d * rr
+        if include_enemies and self.enemies:
+            for e in self.enemies:
+                if e['hp'] <= 0:
+                    continue
+                rr = u['r'] + e['r']
+                dx = u['x'] - e['x']
+                dy = u['y'] - e['y']
+                d2 = dx * dx + dy * dy
+                if d2 < rr * rr:
+                    d = math.sqrt(d2) or 1e-6
+                    u['x'] = e['x'] + dx / d * rr
+                    u['y'] = e['y'] + dy / d * rr
+
+    def separate_allies(self, layout):
+        units = self.units
+        n = len(units)
+        for i in range(n):
+            a = units[i]
+            for j in range(i + 1, n):
+                b = units[j]
+                rr = a['r'] + b['r']
+                dx = b['x'] - a['x']
+                dy = b['y'] - a['y']
+                d2 = dx * dx + dy * dy
+                if d2 >= rr * rr or d2 < 1e-12:
+                    continue
+                d = math.sqrt(d2)
+                push = (rr - d) * 0.5
+                ux = dx / d
+                uy = dy / d
+                a['x'] -= ux * push
+                a['y'] -= uy * push
+                b['x'] += ux * push
+                b['y'] += uy * push
+                a['x'], a['y'] = collide_world(layout, a['x'], a['y'], a['r'])
+                b['x'], b['y'] = collide_world(layout, b['x'], b['y'], b['r'])
+
+    # ---- 적 행동 ----------------------------------------------------------
     def enemy_actions(self, dt):
         if not self.enemies:
             return
         layout = self.layout
         flow = self.flow
-        ally_map = self.ally_at_map()
-        counts = self.enemy_counts()
         red = self.dmg_reduction()
-        core_tiles = CORE_TILES[self.vi]
+        units = self.units
+
+        # 적 공간 그리드 (겹침 분리용)
+        egrid = {}
+        for e in self.enemies:
+            if e['hp'] <= 0:
+                continue
+            k = (int(math.floor(e['x'])), int(math.floor(e['y'])))
+            egrid.setdefault(k, []).append(e)
 
         for e in self.enemies:
             if e['hp'] <= 0:
@@ -917,81 +1356,116 @@ class Session:
             D = ENEMY_DEFS[e['k']]
             e['cd'] -= dt
             rng = D['rng']
-            r2 = rng * rng
-            # 1) 사거리 안의 아군 (가장 가까운)
-            target = None
-            bd = r2
-            for u in self.units:
+            # 1) 코어 사거리?
+            if core_dist(e['x'], e['y']) <= rng + 0.15:
+                if e['cd'] <= 0:
+                    e['cd'] = D['cd']
+                    self.hit_core(e, D)
+                e['mv'] = 0
+                continue
+            # 2) 유량장 방향
+            tx, ty = int(math.floor(e['x'])), int(math.floor(e['y']))
+            nxt = flow.get((tx, ty))
+            vx = vy = 0.0
+            if nxt is not None:
+                ax, ay = nxt[0] + 0.5, nxt[1] + 0.5
+                dx = ax - e['x']
+                dy = ay - e['y']
+                dl = math.hypot(dx, dy)
+                if dl > 1e-6:
+                    vx, vy = dx / dl, dy / dl
+            # 3) 앞을 막고 있는 아군 / 사거리 내 아군
+            contact = None
+            near_u = None
+            cd2 = 1e9
+            nd = rng + 0.35
+            for u in units:
                 dx = u['x'] - e['x']
                 dy = u['y'] - e['y']
                 d2 = dx * dx + dy * dy
-                if d2 <= bd:
-                    bd = d2
-                    target = u
-            if target is not None:
+                if d2 < nd * nd:
+                    nd = math.sqrt(d2)
+                    near_u = u
+                rr = e['r'] + u['r'] + 0.22
+                if d2 < rr * rr:
+                    if vx or vy:
+                        dot = dx * vx + dy * vy
+                        if dot > 0.10 * math.sqrt(d2):
+                            if d2 < cd2:
+                                cd2 = d2
+                                contact = u
+                    elif d2 < cd2:
+                        cd2 = d2
+                        contact = u
+            if contact is not None:
+                ddx = contact['x'] - e['x']
+                ddy = contact['y'] - e['y']
+                if e['cd'] <= 0 and math.hypot(ddx, ddy) <= rng + 0.40:
+                    e['cd'] = D['cd']
+                    self.hit_ally(contact, e, D, red)
+                    self.emit({'k': 'sh', 'w': D['vis'], 'x0': round(e['x'], 2), 'y0': round(e['y'], 2),
+                               'x1': round(contact['x'], 2), 'y1': round(contact['y'], 2), 'w2': 1, 'ttl': 0.42})
+                e['mv'] = 0
+                e['stuck'] = 0.0
+                continue
+            if near_u is not None and e['stuck'] >= 0.22:
                 if e['cd'] <= 0:
                     e['cd'] = D['cd']
-                    self.hit_ally(target, e, D, red)
+                    self.hit_ally(near_u, e, D, red)
                     self.emit({'k': 'sh', 'w': D['vis'], 'x0': round(e['x'], 2), 'y0': round(e['y'], 2),
-                               'x1': round(target['x'], 2), 'y1': round(target['y'], 2), 'w2': 1, 'ttl': 0.42})
+                               'x1': round(near_u['x'], 2), 'y1': round(near_u['y'], 2), 'w2': 1, 'ttl': 0.42})
+                e['mv'] = 0
                 continue
-            tx, ty = int(e['x']), int(e['y'])
-            if not (0 <= tx < BW and 0 <= ty < BH):
-                # 범위 밖(스폰 직후 등) → 아래로
-                e['y'] = min(BH - 1.0, e['y'] + D['spd'] * dt)
-                continue
-            nxt = flow.get((tx, ty))
-            if nxt is None:
-                # 코어 타일 위 또는 갈 곳 없음 → 코어 타일이면 코어 공격
-                if layout[ty][tx] == 'C':
-                    self.hit_core(e, D)
-                continue
-            nx, ny = nxt
-            nch = layout[ny][nx]
-            if nch == 'C':
-                # 코어 앞 — 코어 타일 중심까지 붙어서 공격
-                cx, cy = nx + 0.5, ny + 0.5
-                self.step_toward(e, cx, cy, D['spd'], dt, stop_d=0.85)
-                if (e['x'] - cx) ** 2 + (e['y'] - cy) ** 2 <= (rng + 0.75) ** 2:
-                    if e['cd'] <= 0:
-                        e['cd'] = D['cd']
-                        self.hit_core(e, D)
-                continue
-            if (nx, ny) in ally_map:
-                # 다음 칸이 아군으로 막힘 — 다가가서 공격 (사거리 안이면 위 1) 에서 이미 처리)
-                self.step_toward(e, ally_map[(nx, ny)]['x'], ally_map[(nx, ny)]['y'], D['spd'], dt, stop_d=rng * 0.9)
-                continue
-            # 줄서기: 다음 칸 정원(TILE_CAP)이 차 있으면 대기
-            here = (tx, ty)
-            if counts.get((nx, ny), 0) >= TILE_CAP and counts.get(here, 0) > 0 and (tx, ty) != (nx, ny):
-                # 이미 그 칸에 들어가려는 게 아니라면 대기
-                if not (tx == nx and ty == ny):
-                    continue
-            self.step_toward(e, nx + 0.5, ny + 0.5, D['spd'], dt, stop_d=0.04)
-            # 타일 갱신
-            ntx, nty = int(e['x']), int(e['y'])
-            if (ntx, nty) != here:
-                counts[here] = max(0, counts.get(here, 0) - 1)
-                counts[(ntx, nty)] = counts.get((ntx, nty), 0) + 1
-
-    def step_toward(self, e, tx, ty, spd, dt, stop_d=0.05):
-        dx = tx - e['x']
-        dy = ty - e['y']
-        d = math.hypot(dx, dy)
-        if d <= stop_d:
-            return
-        st = spd * dt
-        if st >= d - stop_d:
-            st = max(0.0, d - stop_d)
-        e['x'] += dx / d * st
-        e['y'] += dy / d * st
+            # 4) 이동 + 충돌
+            step = e['spd'] * dt
+            nx = e['x'] + vx * step
+            ny = e['y'] + vy * step
+            for u in units:
+                rr = e['r'] + u['r'] + 0.01
+                ddx = nx - u['x']
+                ddy = ny - u['y']
+                d2 = ddx * ddx + ddy * ddy
+                if d2 < rr * rr:
+                    d = math.sqrt(d2) or 1e-6
+                    nx = u['x'] + ddx / d * rr
+                    ny = u['y'] + ddy / d * rr
+            # 적끼리 겹침 분리
+            gx, gy = int(math.floor(nx)), int(math.floor(ny))
+            for yy in range(gy - 1, gy + 2):
+                for xx in range(gx - 1, gx + 2):
+                    lst = egrid.get((xx, yy))
+                    if not lst:
+                        continue
+                    for o in lst:
+                        if o is e or o['hp'] <= 0:
+                            continue
+                        rr = e['r'] + o['r']
+                        ddx = nx - o['x']
+                        ddy = ny - o['y']
+                        d2 = ddx * ddx + ddy * ddy
+                        if d2 < rr * rr and d2 > 1e-12:
+                            d = math.sqrt(d2)
+                            push = (rr - d) * 0.45
+                            nx += ddx / d * push
+                            ny += ddy / d * push
+            nx, ny = collide_world(layout, nx, ny, e['r'])
+            prog = math.hypot(nx - e['x'], ny - e['y'])
+            if prog < step * 0.35:
+                e['stuck'] = min(2.0, e['stuck'] + dt)
+            else:
+                e['stuck'] = 0.0
+            e['x'], e['y'] = nx, ny
+            if vx or vy:
+                e['dir'] = 1 if vx >= 0 else -1
+            e['mv'] = 1 if prog > step * 0.35 else 0
 
     def hit_ally(self, u, e, D, red):
         dmg = e['atk'] * ENEMY_ALLY_DMG_MUL * (1.0 - red)
         if D.get('splash'):
+            rad = D['splash']
             for q in self.units:
-                if abs(q['x'] - u['x']) <= D['splash'] and abs(q['y'] - u['y']) <= D['splash']:
-                    if q is not u:
+                if q is not u:
+                    if abs(q['x'] - u['x']) <= rad and abs(q['y'] - u['y']) <= rad:
                         self.damage_ally(q, dmg * 0.5)
         self.damage_ally(u, dmg)
 
@@ -1011,7 +1485,7 @@ class Session:
             self.units.remove(u)
         except ValueError:
             return
-        self.dead.append(dict(k=u['k'], gx=u['gx'], gy=u['gy']))
+        self.dead.append(dict(k=u['k'], x=round(u['x'], 2), y=round(u['y'], 2)))
         self.emit({'k': 'adie', 'x': round(u['x'], 2), 'y': round(u['y'], 2), 'ttl': 0.6})
 
     def hit_core(self, e, D):
@@ -1020,33 +1494,31 @@ class Session:
             self.core_hp = 0
 
     # ---- 라운드 돌파 ----------------------------------------------------
-    def wave_clear(self):
+    def wave_clear(self, reason='kill'):
         self.phase = 'prep'
+        self.clear_reason = reason
         g = wave_grant(self.level, self.up['income'])
         self.citizens += g
         self.cleared = max(self.cleared, self.level)
         self.best_stage = max(self.best_stage, self.level)
         # 전사한 병력 복귀
-        revived = 0
         for d in self.dead:
-            k, gx, gy = d['k'], d['gx'], d['gy']
-            if placeable(self.layout, gx, gy) and self.unit_at(gx, gy) is None:
-                self.units.append(self.mk_ally(k, gx, gy, full=True))
-                revived += 1
-            else:
-                # 빈 칸 찾기
-                placed = False
-                for (px, py) in sorted(PLACE_TILES[self.vi], key=lambda p: abs(p[0] - gx) + abs(p[1] - gy)):
-                    if self.unit_at(px, py) is None:
-                        self.units.append(self.mk_ally(k, px, py, full=True))
-                        placed = True
-                        break
+            k = d['k']
+            D = ALLY_DEFS[k]
+            r = D.get('rad', 0.32)
+            x, y = d['x'], d['y']
+            px, py = nearest_walkable(self.layout, x, y, r, maxd=8.0) or (SUMMON[0], SUMMON[1])
+            u = self.mk_ally(k, px, py, full=True)
+            if not self.spot_clear(px, py, r):
+                sp = self.summon_spot(r)
+                if sp is not None:
+                    u['x'], u['y'] = sp
+            u['home'] = (u['x'], u['y'])
+            self.units.append(u)
         self.dead = []
-        # 약간 회복(보호막 이상 재생 없음) — 코어는 유지
         self.storms = []
         self.focus = 0
-        self.emit({'k': 'clear', 'n': self.level, 'g': g, 'ttl': 1.4})
-        # 랭킹 기록
+        self.emit({'k': 'clear', 'n': self.level, 'g': g, 'r': reason, 'ttl': 1.4})
         try:
             if self.board:
                 self.board.upsert(self.token, self.nick, self.cleared, self.level, self.kills)
@@ -1060,6 +1532,8 @@ class Session:
             return
         self.level += 1
         self.prep = PREP_NEXT
+        self.t_round = 0.0
+        self.limit = wave_limit(self.level)
 
     # ---- 스냅샷 ---------------------------------------------------------
     def net(self):
@@ -1068,11 +1542,16 @@ class Session:
             'lv': self.level, 'ph': self.phase, 'ci': int(self.citizens + 1e-6), 'cix': round(self.citizens, 1),
             'k': self.kills, 'kr': self.kills_round, 'hp': int(round(self.core_hp)), 'mhp': self.core_max,
             'up': dict(self.up), 'sp': self.speed, 'au': 1 if self.auto_start else 0,
+            'as': 1 if self.auto_storm else 0,
             'st': 1 if self.started else 0, 'ov': 1 if self.over else 0, 'wn': 1 if self.won else 0,
             'bs': min(WAVE_MAX, max(self.best_stage, self.cleared)),
-            'tr': round(self.t_round, 1), 'tt': round(self.total_t, 1),
-            'un': [[u['id'], u['k'], u['gx'], u['gy'], int(round(u['hp'])), u['mhp'], int(round(u['sh'])), u['msh'], u['kills']] for u in self.units],
-            'en': [[e['id'], e['k'], round(e['x'], 2), round(e['y'], 2), int(round(e['hp'])), e['mhp'], int(round(e['sh'])), e['msh']] for e in self.enemies],
+            'tr': round(self.t_round, 1), 'tt': round(self.total_t, 1), 'lim': round(self.limit, 1),
+            'sx': SUMMON[0], 'sy': SUMMON[1],
+            'un': [[u['id'], u['k'], round(u['x'], 2), round(u['y'], 2), int(round(u['hp'])), u['mhp'],
+                    int(round(u['sh'])), u['msh'], u['kills'], int(u['en']), u['men'],
+                    1 if u['hold'] else 0, u.get('dir', 1)] for u in self.units],
+            'en': [[e['id'], e['k'], round(e['x'], 2), round(e['y'], 2), int(round(e['hp'])), e['mhp'],
+                    int(round(e['sh'])), e['msh'], e.get('dir', 1)] for e in self.enemies],
             'stm': [[round(s['x'], 2), round(s['y'], 2), s['r'], round(max(0.0, s['ttl']), 2)] for s in self.storms],
             'q': len(self.queue), 'wt': self.wave_total, 'wk': self.wave_killed,
             'foc': self.focus,
@@ -1120,7 +1599,7 @@ class Game:
                 if best:
                     s.best_stage = max(s.best_stage, intv(best, 0, WAVE_MAX, 0))
                 return s, "resume"
-            # race 필드로 기지 번호(1~6)를 받는다 (구 인터페이스 호환)
+            # race 필드로 기지 번호(1~6)를 받는다
             base = intv(race, 1, 6, 1) if str(race).strip().isdigit() else intv(color, 0, 5, 0) + 1
             s = Session(uuid.uuid4().hex[:8], nick, base, token, self.board)
             s.conn = conn
@@ -1158,7 +1637,7 @@ class Game:
                 s.vi = (keep_base - 1) % len(LAYOUTS)
                 s.best_stage = keep_best
                 s.started = True
-                s.emit({"k": "sys", "m": f"Level {s.level} 시작 — 시민을 모아 유닛을 고르세요", "ttl": 1.2})
+                s.emit({"k": "sys", "m": f"Level {s.level} 시작 — 시민을 모아 유닛을 소환하세요", "ttl": 1.2})
             self.board.upsert(s.token, s.nick, max(s.best_stage, s.cleared), s.level, s.kills)
 
     def cmd(self, s, msg):
@@ -1246,15 +1725,28 @@ class Game:
                 return "게임이 끝났습니다 — 다시 시작하세요"
             if s.won:
                 return "이미 최종 라운드를 클리어했습니다 — 다시 시작하세요"
-            if t == "buy":
-                return s.buy(str(msg.get("k")), intv(msg.get("x"), -1, BW - 1, -1), intv(msg.get("y"), -1, BH - 1, -1))
-            if t == "move":
-                ids = msg.get("ids")
+
+            def ids_of(m):
+                ids = m.get("ids")
                 if not isinstance(ids, list) or not ids:
-                    raw = intv(msg.get("id", -1), 0, 99999, -1)
+                    raw = intv(m.get("id", -1), 0, 99999, -1)
                     ids = [raw]
-                ids = [intv(i, 0, 999999, 0) for i in ids if intv(i, 0, 999999, 0) > 0]
-                return s.move(ids, intv(msg.get("x"), -1, BW - 1, -1), intv(msg.get("y"), -1, BH - 1, -1))
+                return [intv(i, 0, 999999, 0) for i in ids if intv(i, 0, 999999, 0) > 0]
+
+            if t == "buy":
+                return s.buy(str(msg.get("k")))
+            if t == "move":
+                return s.move(ids_of(msg), num(msg.get("x"), 0, float(BW), -1.0), num(msg.get("y"), 0, float(BH), -1.0))
+            if t == "hold":
+                on = msg.get("on")
+                return s.hold(ids_of(msg) if (isinstance(msg.get("ids"), list) and msg.get("ids")) else [],
+                              None if on is None else bool(on))
+            if t == "storm":
+                return s.cast_storm_at(ids_of(msg) if (isinstance(msg.get("ids"), list) and msg.get("ids")) else [],
+                                       num(msg.get("x"), 0, float(BW), -1.0), num(msg.get("y"), 0, float(BH), -1.0))
+            if t == "autostorm":
+                s.auto_storm = bool(msg.get("on"))
+                return None
             if t == "focus" or t == "attack":
                 s.focus = intv(msg.get("eid", msg.get("mid", 0)), 0, 10 ** 9, 0)
                 return None
@@ -1322,7 +1814,7 @@ class Game:
         nx = None
         if s.phase == 'prep' and not s.over and not s.won:
             nx = {'n': s.level, 'name': w['name'], 'total': wave_total(s.level), 'boss': 1 if w.get('boss') else 0,
-                  'grant': wave_grant(s.level, s.up['income'])}
+                  'grant': wave_grant(s.level, s.up['income']), 'limit': w.get('limit', 60)}
         return {
             "t": "s",
             "ph": "over" if s.over else ("play" if s.started else "lobby"),
@@ -1342,7 +1834,8 @@ class Game:
             "chs": self.chat_seq,
             "sm": WAVE_MAX,
             "tm": round(self.time, 1),
-            "wv": [{'n': WW['name'], 'g': [[k, c] for (k, c, _g, _d) in WW['g']], 'boss': 1 if WW.get('boss') else 0} for WW in WAVES],
+            "wv": [{'n': WW['name'], 'g': [[k, c] for (k, c, _g, _d) in WW['g']], 'boss': 1 if WW.get('boss') else 0,
+                    'limit': WW.get('limit', 60)} for WW in WAVES],
         }
 
     def snapshot(self, s):
