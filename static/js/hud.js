@@ -92,6 +92,10 @@ const HUD = (() => {
     $('spd2').addEventListener('click', () => H.onSpeed && H.onSpeed(2));
     $('spd3').addEventListener('click', () => H.onSpeed && H.onSpeed(3));
     $('btnAuto').addEventListener('click', () => H.onAuto && H.onAuto());
+    $('btnAutoStorm').addEventListener('click', () => H.onAutoStorm && H.onAutoStorm());
+    $('btnHold').addEventListener('click', () => H.onHold && H.onHold());
+    $('btnStorm').addEventListener('click', () => H.onStorm && H.onStorm());
+    $('btnAll').addEventListener('click', () => H.onAll && H.onAll());
     $('btnRank').addEventListener('click', () => H.onRank && H.onRank());
     $('btnHelp').addEventListener('click', () => H.onHelp && H.onHelp());
     $('btnSound').addEventListener('click', () => H.onSound && H.onSound());
@@ -173,7 +177,7 @@ const HUD = (() => {
     const p = G.p || {};
     const win = !!p.wn;
     $('resultTitle').textContent = win ? '🏆 최종 라운드 클리어!' : '💀 기지 본부 함락';
-    $('resultSub').textContent = win ? '모든 20라운드를 막아냈습니다 — 진정한 입구 지배자!' : ('Level ' + (p.lv || 1) + '에서 기지가 무너졌습니다');
+    $('resultSub').textContent = win ? '모든 20라운드를 막아냈습니다 — 진정한 언덕 수호자!' : ('Level ' + (p.lv || 1) + '에서 기지가 무너졌습니다');
     $('resultStats').innerHTML = '';
     const rows = [
       ['도달 라운드', 'Level ' + (p.lv || 1) + ' / 20'],
@@ -208,13 +212,22 @@ const HUD = (() => {
     T('hudUnits', (p.un || []).length);
     const cf = $('coreFill');
     if (cf) cf.style.width = Math.max(0, Math.min(100, (p.mhp ? p.hp / p.mhp : 1) * 100)) + '%';
-    // 배속 · 자동
+    // 배속 · 자동 · 자동 스톰
     ['spd1', 'spd2', 'spd3'].forEach((id, i) => $(id).classList.toggle('on', (p.sp || 1) === i + 1));
     T('btnAuto', '자동 ' + (p.au ? 'ON' : 'OFF'));
     $('btnAuto').classList.toggle('on', !!p.au);
-    // 타이머 · 라운드 정보
-    const secs = Math.floor((p.ph === 'wave' ? p.tr : p.tt) || 0);
-    T('timer', String(Math.floor(secs / 60)).padStart(2, '0') + ':' + String(secs % 60).padStart(2, '0'));
+    T('btnAutoStorm', '자동 스톰 ' + (p.as ? 'ON' : 'OFF'));
+    $('btnAutoStorm').classList.toggle('on', !!p.as);
+    // 선택 상태에 따른 홀드 버튼 표시
+    const un = p.un || [];
+    const selU = (G.sel || []).length ? un.filter(u => G.sel.indexOf(u[0]) >= 0) : un;
+    $('btnHold').classList.toggle('on', selU.length > 0 && selU.every(u => u[11]));
+    // 타이머 (라운드 제한 시간 카운트다운 — 원작 스샷의 01:27)
+    const lim = p.lim != null ? p.lim : 60;
+    const remain = p.ph === 'wave' ? Math.max(0, Math.ceil(lim - (p.tr || 0))) : Math.round(lim);
+    T('timer', String(Math.floor(remain / 60)).padStart(2, '0') + ':' + String(remain % 60).padStart(2, '0'));
+    const tmEl = $('timer');
+    if (tmEl) tmEl.classList.toggle('urgent', p.ph === 'wave' && remain <= 10);
     const wv = (G.wv && G.wv[p.lv - 1]) || null;
     if (p.ph === 'wave') {
       T('waveName', 'Level ' + p.lv + ' · ' + (wv ? wv.n : ''));
@@ -222,7 +235,7 @@ const HUD = (() => {
       T('waveSub', '— 적 ' + (alive + p.q) + '기 남음 (처치 ' + p.wk + '/' + p.wt + ')');
     } else if (p.ph === 'prep' && G.nx) {
       T('waveName', '다음 Level ' + G.nx.n + ' · ' + G.nx.name);
-      T('waveSub', '— 적 ' + G.nx.total + '기' + (G.nx.boss ? ' ☠ 보스' : '') + ' · 돌파 보상 시민 +' + G.nx.grant + (p.au ? ' · ' + Math.ceil(G.prep) + '초 후 자동 시작' : ''));
+      T('waveSub', '— 적 ' + G.nx.total + '기' + (G.nx.boss ? ' ☠ 보스' : '') + ' · 제한 ' + Math.round(G.nx.limit || lim) + '초 · 돌파 보상 시민 +' + G.nx.grant + (p.au ? ' · ' + Math.ceil(G.prep) + '초 후 자동 시작' : ''));
     } else {
       T('waveName', p.wn ? '모든 라운드 클리어!' : (p.ov ? '기지 함락' : 'Level ' + p.lv));
       T('waveSub', '');
@@ -337,13 +350,17 @@ const HUD = (() => {
       const u = chosen[0];
       const A = ART.ALLY[u[1]] || { n: u[1] };
       T('selName', A.n);
-      T('selStat', '체력 ' + u[4] + '/' + u[5] + (u[7] ? ' · 보호막 ' + u[6] + '/' + u[7] : ''));
+      let st = '체력 ' + u[4] + '/' + u[5] + (u[7] ? ' · 보호막 ' + u[6] + '/' + u[7] : '');
+      if (u[10] > 0) st += ' · 에너지 ' + u[9] + '/' + u[10];
+      if (u[11]) st += ' · ⛨ 홀드';
+      T('selStat', st);
       T('selKills', 'Kills: ' + u[8]);
       $('btnSell').textContent = '판매 (👤 +' + Math.max(1, Math.floor((A.cost || 1) * 0.6)) + ')';
       $('btnFocus').classList.toggle('hidden', !(G.p && G.p.foc));
     } else {
+      const held = chosen.filter(u => u[11]).length;
       T('selName', chosen.length + '기 선택');
-      T('selStat', '빈 칸 우클릭/탭 = 함께 이동 · Delete = 전부 판매');
+      T('selStat', (held ? '⛨ 홀드 ' + held + '기 · ' : '') + '우클릭/빈 바닥 탭 = 함께 이동 · H 홀드 · Delete = 전부 판매');
       T('selKills', '');
       $('btnSell').textContent = '전부 판매';
       $('btnFocus').classList.toggle('hidden', !(G.p && G.p.foc));
@@ -464,11 +481,12 @@ const HUD = (() => {
 
   function setSoundBtn(muted) { T('btnSound', muted ? '🔇' : '🔊'); }
   function setBgmBtn(on) { const b = $('btnBgm'); b.classList.toggle('on', !!on); }
+  function setStormBtn(on) { const b = $('btnStorm'); if (b) b.classList.toggle('on', !!on); }
   function setBaseSel(b) { selBase = b; syncBasePick(); }
   function getBaseSel() { return selBase; }
 
   return {
     init, render, setTab, toast, banner, showLobby, setContinue, hideResult, showResult,
-    chatBadge, toggleChat, isChatOpen, setSoundBtn, setBgmBtn, setBaseSel, getBaseSel,
+    chatBadge, toggleChat, isChatOpen, setSoundBtn, setBgmBtn, setStormBtn, setBaseSel, getBaseSel,
   };
 })();

@@ -1,12 +1,12 @@
 /* =========================================================================
-   save.js — 개인 진행 상태를 브라우저(localStorage)에 저장/복원
-   라운드 돌파 · 유닛 배치/이동/판매 · 업그레이드 · 주기적 · pagehide 마다 저장.
+   save.js — 개인 진행 상태를 브라우저(localStorage)에 저장/복원 (v2 — 자유 좌표)
+   라운드 돌파 · 유닛(연속 좌표) 소환/이동/판매 · 업그레이드 · 주기적 · pagehide 마다 저장.
    ========================================================================= */
 'use strict';
 
 const Save = (() => {
-  const KEY = 'ipg_save_v1';
-  const BEST = 'ipg_best_v1';
+  const KEY = 'ipg_save_v2';
+  const BEST = 'ipg_best_v2';
   let lastWrite = 0;
   let pending = null;
 
@@ -35,9 +35,9 @@ const Save = (() => {
   function snapshot(G) {
     const me = G && G.p;
     if (!me || !me.st) return null;
-    const un = (me.un || []).map(u => [u[1], u[2], u[3]]);
+    const un = (me.un || []).map(u => [u[1], Math.round(u[2] * 100) / 100, Math.round(u[3] * 100) / 100]);
     return {
-      v: 1, lv: me.lv, ci: me.cix != null ? me.cix : me.ci, k: me.k, hp: me.hp,
+      v: 2, lv: me.lv, ci: me.cix != null ? me.cix : me.ci, k: me.k, hp: me.hp,
       up: Object.assign({}, me.up || {}), un, dead: [], base: G.base || me.b || 1,
       best: Math.max(me.bs || 0, me.lv || 0), ts: Date.now(),
     };
